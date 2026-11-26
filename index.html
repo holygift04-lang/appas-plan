@@ -291,13 +291,13 @@
           </div>
 
           <div class="btn-row">
-            <button class="btn btn-primary" id="btnShareOrDownload" style="flex:1;">PNG 카드 공유 / 저장</button>
+            <button class="btn btn-whatsapp" id="btnShareWhatsAppPng" style="flex:1;">왓츠앱으로 PNG 카드 공유</button>
+            <button class="btn btn-primary" id="btnDownloadPng">PNG 저장</button>
             <button class="btn" id="btnCopyText">텍스트 복사</button>
-            <button class="btn btn-whatsapp" id="btnWhatsApp">왓츠앱 열기</button>
             <button class="btn" id="btnSaveArchive">보관함 저장</button>
           </div>
           <p class="helper-tip">
-            아이폰에서는 <strong>PNG 카드 공유 / 저장</strong>을 누르면 왓츠앱으로 이미지를 바로 보낼 수 있습니다.
+            아이폰: <strong>왓츠앱으로 PNG 카드 공유</strong> → 공유 창에서 <strong>WhatsApp</strong> 선택 시 이미지로 바로 전송됩니다. Mac: PNG 이미지가 클립보드에 복사되어 왓츠앱에 <strong>⌘V</strong>로 바로 붙여넣을 수 있습니다.
           </p>
         </div>
 
@@ -317,6 +317,10 @@
           </div>
           <div class="canvas-frame">
             <canvas id="cardCanvas" width="1080" height="1440"></canvas>
+          </div>
+          <div class="btn-row" style="margin-top:12px;">
+            <button class="btn btn-whatsapp" id="btnShareWhatsAppPngPreview" style="flex:1;">왓츠앱으로 PNG 카드 공유</button>
+            <button class="btn btn-primary" id="btnDownloadPngPreview">PNG 저장</button>
           </div>
         </div>
       </div>
@@ -401,14 +405,22 @@ let currentHints = [];
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.players) && parsed.players.length === 2 &&
+          parsed.players[0].name === '플레이어 1' && parsed.players[1].name === '플레이어 2') {
+        parsed.players[0].name = 'YB';
+        parsed.players[1].name = 'YN';
+      }
+      return parsed;
+    }
   } catch (e) {}
   return {
     goalPieces: 10,
     goalReward: '저녁 메뉴 선택권 + 간식',
     players: [
-      { id: 'p1', name: '플레이어 1', pieces: 0 },
-      { id: 'p2', name: '플레이어 2', pieces: 0 }
+      { id: 'p_yb', name: 'YB', pieces: 0 },
+      { id: 'p_yn', name: 'YN', pieces: 0 }
     ],
     logs: [],
     archive: []
@@ -693,26 +705,52 @@ function renderCard() {
   document.getElementById(id).addEventListener('input', renderCard);
 });
 
-// iPhone Web Share API + Mac Download fallback
-document.getElementById('btnShareOrDownload').addEventListener('click', async () => {
+function getCardFilename() {
   const ep = (document.getElementById('inEpisode').value.trim() || 'EP01').replace(/[^a-zA-Z0-9_-]/g, '');
-  const filename = `appas_plan_${ep}.png`;
-  try {
-    const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
-    const file = new File([blob], filename, { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: `아빠스플랜 ${ep}` });
-      return;
-    }
-  } catch (e) {
-    if (e && e.name === 'AbortError') return;
-  }
+  return `appas_plan_${ep}.png`;
+}
+
+function downloadCardPng() {
+  const filename = getCardFilename();
   const link = document.createElement('a');
   link.download = filename;
   link.href = canvas.toDataURL('image/png');
   link.click();
   showToast(`${filename} 저장 완료!`);
-});
+}
+
+async function shareCardPngToWhatsApp() {
+  const filename = getCardFilename();
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  const file = new File([blob], filename, { type: 'image/png' });
+
+  // 1. iPhone / Mobile: native share sheet with PNG file only (guarantees WhatsApp receives image)
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+
+  // 2. Mac / Desktop: copy PNG image directly to clipboard for instant ⌘V in WhatsApp
+  try {
+    if (navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      showToast('PNG 카드를 복사했습니다! 왓츠앱에 붙여넣기(⌘V) 하세요.');
+      return;
+    }
+  } catch (e) {}
+
+  // 3. Fallback: direct PNG download
+  downloadCardPng();
+}
+
+document.getElementById('btnShareWhatsAppPng').addEventListener('click', shareCardPngToWhatsApp);
+document.getElementById('btnShareWhatsAppPngPreview').addEventListener('click', shareCardPngToWhatsApp);
+document.getElementById('btnDownloadPng').addEventListener('click', downloadCardPng);
+document.getElementById('btnDownloadPngPreview').addEventListener('click', downloadCardPng);
 
 function buildWhatsAppText() {
   const ep = document.getElementById('inEpisode').value.trim();
@@ -729,10 +767,6 @@ document.getElementById('btnCopyText').addEventListener('click', async () => {
     await navigator.clipboard.writeText(buildWhatsAppText());
     showToast('왓츠앱용 텍스트를 복사했습니다!');
   } catch (e) { showToast('복사에 실패했습니다.'); }
-});
-
-document.getElementById('btnWhatsApp').addEventListener('click', () => {
-  window.open(`https://wa.me/?text=${encodeURIComponent(buildWhatsAppText())}`, '_blank');
 });
 
 document.getElementById('btnSaveArchive').addEventListener('click', () => {
