@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="아빠스플랜" />
+<meta name="theme-color" content="#080b14" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230b1020'/%3E%3Cpolygon points='50,16 84,50 50,84 16,50' fill='%23d4af37'/%3E%3C/svg%3E" />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%230b1020'/%3E%3Cpolygon points='90,28 152,90 90,152 28,90' fill='%23d4af37'/%3E%3C/svg%3E" />
+<title>아빠스플랜 (APPA'S PLAN)</title>
+<style>
+  :root {
+    --bg: #080b14;
+    --panel: #101626;
+    --panel-2: #151d32;
+    --border: rgba(212, 175, 55, 0.24);
+    --border-strong: rgba(212, 175, 55, 0.55);
+    --gold: #d4af37;
+    --gold-light: #f4dc8c;
+    --gold-dim: rgba(212, 175, 55, 0.14);
+    --crimson: #c93b4b;
+    --emerald: #2ea87e;
+    --text: #f3f1ea;
+    --muted: #98a2b8;
+    --radius: 14px;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top right, #161d36 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, 'Noto Sans KR', sans-serif;
+    min-height: 100vh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: calc(14px + env(safe-area-inset-top)) 20px 14px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(8, 11, 20, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .brand-emblem {
+    width: 38px; height: 38px; border-radius: 10px;
+    background: linear-gradient(135deg, #f4dc8c, #b48920);
+    color: #0b0e17; display: grid; place-items: center;
+    font-weight: 900; font-size: 18px;
+    box-shadow: 0 0 18px rgba(212, 175, 55, 0.35);
+    flex-shrink: 0;
+  }
+  .brand h1 { margin: 0; font-size: 17px; letter-spacing: 0.06em; color: var(--gold-light); }
+  .brand p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+
+  .tabs {
+    display: flex; gap: 6px; background: var(--panel);
+    padding: 4px; border-radius: 12px; border: 1px solid var(--border);
+  }
+  .tab-btn {
+    border: none; background: transparent; color: var(--muted);
+    padding: 8px 14px; border-radius: 8px; font-size: 13px;
+    font-weight: 700; cursor: pointer; transition: all 0.18s ease;
+  }
+  .tab-btn.active {
+    background: linear-gradient(135deg, rgba(212, 175, 55, 0.25), rgba(212, 175, 55, 0.1));
+    color: var(--gold-light);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+
+  main { max-width: 1320px; margin: 0 auto; padding: 18px 16px 48px; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  .studio-grid {
+    display: grid;
+    grid-template-columns: minmax(340px, 1.05fr) minmax(340px, 0.95fr);
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    .studio-grid { grid-template-columns: 1fr; }
+    .preview-wrap { order: -1; position: static !important; }
+    .tabs { width: 100%; }
+    .tab-btn { flex: 1; text-align: center; padding: 9px 6px; font-size: 12.5px; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  }
+  .card + .card { margin-top: 16px; }
+
+  .section-title {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 0 0 14px; font-size: 14px; font-weight: 700;
+    letter-spacing: 0.03em; color: var(--gold-light);
+    gap: 8px; flex-wrap: wrap;
+  }
+
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+
+  input[type="text"], textarea, select {
+    width: 100%; background: var(--panel-2);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text); border-radius: 10px; padding: 10px 12px;
+    font-size: 15px; font-family: inherit; line-height: 1.5; outline: none;
+  }
+  input[type="text"]:focus, textarea:focus { border-color: var(--gold); }
+  textarea { resize: vertical; }
+
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  @media (max-width: 600px) {
+    .row-2, .row-3 { grid-template-columns: 1fr; }
+  }
+  .field { margin-bottom: 12px; }
+  .field:last-child { margin-bottom: 0; }
+
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .btn {
+    border: 1px solid var(--border-strong); background: var(--panel-2);
+    color: var(--text); padding: 11px 15px; border-radius: 10px;
+    font-size: 13.5px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #e7c660, #b88b1e);
+    color: #0b0e17; border-color: transparent;
+    box-shadow: 0 6px 18px rgba(212, 175, 55, 0.28);
+  }
+  .btn-whatsapp {
+    background: linear-gradient(135deg, #25d366, #179e4a);
+    color: #07190e; border-color: transparent;
+  }
+  .btn-danger { border-color: rgba(201, 59, 75, 0.5); color: #ff99a4; }
+  .btn-sm { padding: 7px 12px; font-size: 12px; border-radius: 8px; }
+
+  .theme-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .theme-pill {
+    padding: 6px 12px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: var(--panel-2); color: var(--muted);
+    font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .theme-pill.active {
+    border-color: var(--gold); color: var(--gold-light); background: var(--gold-dim);
+  }
+
+  .preview-wrap { position: sticky; top: 84px; }
+  .canvas-frame {
+    background: #05070e; border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px;
+    display: flex; justify-content: center; overflow: hidden;
+  }
+  #cardCanvas {
+    width: 100%; height: auto; max-width: 520px;
+    border-radius: 8px; display: block;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.6);
+  }
+
+  .hint-box { display: flex; flex-direction: column; gap: 10px; }
+  .hint-row {
+    background: var(--panel-2); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 10px; padding: 12px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .hint-text { font-size: 13.5px; color: #e4e1d8; line-height: 1.45; }
+  .hint-step { font-size: 11px; font-weight: 800; color: var(--gold-light); margin-bottom: 3px; }
+  .helper-tip { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+
+  /* Scoreboard */
+  .players-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 16px; margin-bottom: 20px;
+  }
+  .player-card {
+    background: linear-gradient(160deg, #141c31, #0d1220);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 18px;
+  }
+  .player-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .player-name { font-size: 18px; font-weight: 800; color: var(--text); }
+  .piece-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--gold-dim); border: 1px solid var(--border-strong);
+    color: var(--gold-light); padding: 5px 12px; border-radius: 999px;
+    font-weight: 800; font-size: 15px;
+  }
+  .progress-wrap { margin: 14px 0 10px; }
+  .progress-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .progress-bar { height: 9px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; }
+  .progress-fill { height: 100%; background: linear-gradient(90deg, #b88b1e, #f4dc8c); border-radius: 999px; transition: width 0.25s ease; }
+  .piece-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
+  .piece-btn {
+    border: 1px solid rgba(255,255,255,0.12); background: var(--panel-2);
+    color: var(--text); padding: 10px 4px; border-radius: 8px;
+    font-size: 12px; font-weight: 700; cursor: pointer; text-align: center;
+  }
+  .piece-btn.plus { border-color: rgba(212, 175, 55, 0.45); color: var(--gold-light); }
+  .piece-btn.minus { border-color: rgba(201, 59, 75, 0.45); color: #ff99a4; }
+
+  .log-list, .archive-list { display: flex; flex-direction: column; gap: 10px; }
+  .log-item, .archive-item {
+    background: var(--panel-2); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 10px; padding: 12px 14px;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .archive-item { align-items: flex-start; }
+  .spoiler {
+    background: #232c45; color: transparent; border-radius: 6px;
+    padding: 2px 8px; cursor: pointer; user-select: none;
+  }
+  .spoiler.revealed { background: rgba(212, 175, 55, 0.18); color: var(--gold-light); }
+
+  .toast {
+    position: fixed; bottom: calc(22px + env(safe-area-inset-bottom)); right: 20px; left: 20px;
+    max-width: 360px; margin: 0 auto; text-align: center;
+    background: #18223a; border: 1px solid var(--gold); color: var(--gold-light);
+    padding: 12px 18px; border-radius: 12px; font-size: 13.5px; font-weight: 700;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    opacity: 0; transform: translateY(12px); pointer-events: none; transition: all 0.2s ease; z-index: 100;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-emblem">◆</div>
+    <div>
+      <h1>아빠스플랜 · APPA'S PLAN</h1>
+      <p>하교 미션 카드 · 피스 점수판</p>
+    </div>
+  </div>
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="studio">미션 카드</button>
+    <button class="tab-btn" data-tab="pieces">피스 점수판</button>
+    <button class="tab-btn" data-tab="archive">보관함</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-studio" class="tab-panel active">
+    <div class="studio-grid">
+      <div>
+        <div class="card">
+          <div class="section-title">
+            <span>미션 카드 편집</span>
+            <div class="theme-pills" id="themePills">
+              <button class="theme-pill active" data-theme="gold">골드</button>
+              <button class="theme-pill" data-theme="crimson">데스매치</button>
+              <button class="theme-pill" data-theme="emerald">히든</button>
+            </div>
+          </div>
+
+          <div class="row-3 field">
+            <div><label>에피소드</label><input type="text" id="inEpisode" value="EP.01" /></div>
+            <div><label>제한 시간</label><input type="text" id="inTime" value="15분" /></div>
+            <div><label>보상 요약</label><input type="text" id="inReward" value="성공 +2 ◆ · 노힌트 +1 ◆" /></div>
+          </div>
+
+          <div class="field">
+            <label>미션 제목</label>
+            <input type="text" id="inTitle" value="오늘의 하교 미션" />
+          </div>
+
+          <div class="field">
+            <label>문제 본문 (강조: **굵게**, 암호: `코드`)</label>
+            <textarea id="inBody" rows="11"></textarea>
+          </div>
+
+          <div class="row-2 field">
+            <div><label>아빠용 정답 메모 (카드 미표시)</label><input type="text" id="inSecretAnswer" value="" /></div>
+            <div><label>카드 하단 문구</label><input type="text" id="inFooter" value="힌트 요청 시 -1 피스 · 준비되면 출발!" /></div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnShareOrDownload" style="flex:1;">PNG 카드 공유 / 저장</button>
+            <button class="btn" id="btnCopyText">텍스트 복사</button>
+            <button class="btn btn-whatsapp" id="btnWhatsApp">왓츠앱 열기</button>
+            <button class="btn" id="btnSaveArchive">보관함 저장</button>
+          </div>
+          <p class="helper-tip">
+            아이폰에서는 <strong>PNG 카드 공유 / 저장</strong>을 누르면 왓츠앱으로 이미지를 바로 보낼 수 있습니다.
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <span>아빠용 3단계 힌트 (원클릭 복사)</span>
+          </div>
+          <div class="hint-box" id="hintBox"></div>
+        </div>
+      </div>
+
+      <div class="preview-wrap">
+        <div class="card">
+          <div class="section-title">
+            <span>미션 카드 미리보기</span>
+            <span id="sizeBadge" style="font-size:12px; color:var(--muted);">1080 × 1440 px</span>
+          </div>
+          <div class="canvas-frame">
+            <canvas id="cardCanvas" width="1080" height="1440"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-pieces" class="tab-panel">
+    <div class="card" style="margin-bottom:18px;">
+      <div class="section-title">
+        <span>플레이어 & 보상 목표</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-sm" id="btnExportData">백업</button>
+          <button class="btn btn-sm" id="btnImportData">불러오기</button>
+          <input type="file" id="importFile" accept=".json" style="display:none;" />
+        </div>
+      </div>
+      <div class="row-3">
+        <div>
+          <label>새 플레이어 추가</label>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="newPlayerName" placeholder="아이 이름" />
+            <button class="btn btn-primary btn-sm" id="btnAddPlayer">추가</button>
+          </div>
+        </div>
+        <div><label>목표 피스</label><input type="text" id="goalPieces" value="10" /></div>
+        <div><label>목표 달성 보상</label><input type="text" id="goalReward" value="저녁 메뉴 선택권 + 간식" /></div>
+      </div>
+    </div>
+
+    <div class="players-grid" id="playersGrid"></div>
+
+    <div class="card">
+      <div class="section-title">
+        <span>최근 피스 기록</span>
+        <button class="btn btn-sm btn-danger" id="btnClearLog">비우기</button>
+      </div>
+      <div class="log-list" id="logList"></div>
+    </div>
+  </section>
+
+  <section id="tab-archive" class="tab-panel">
+    <div class="card">
+      <div class="section-title">
+        <span>에피소드 보관함</span>
+        <span style="font-size:12px; color:var(--muted);">정답 클릭 시 스포일러 해제</span>
+      </div>
+      <div class="archive-list" id="archiveList"></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const STORAGE_KEY = 'appas_plan_studio_v1';
+
+const THEMES = {
+  gold: {
+    bgTop: '#0b1020', bgBottom: '#060811', accent: '#d4af37', accentLight: '#f6df8f',
+    accentSoft: 'rgba(212, 175, 55, 0.14)', panel: 'rgba(18, 25, 45, 0.88)',
+    border: 'rgba(212, 175, 55, 0.45)', codeBg: 'rgba(212, 175, 55, 0.16)',
+    codeText: '#ffe694', tag: "APPA'S PLAN · 아빠스플랜"
+  },
+  crimson: {
+    bgTop: '#1d0b14', bgBottom: '#0b060a', accent: '#d94858', accentLight: '#ff9ca7',
+    accentSoft: 'rgba(217, 72, 88, 0.16)', panel: 'rgba(34, 15, 24, 0.88)',
+    border: 'rgba(217, 72, 88, 0.5)', codeBg: 'rgba(217, 72, 88, 0.2)',
+    codeText: '#ffb3bc', tag: "APPA'S PLAN · DEATH MATCH"
+  },
+  emerald: {
+    bgTop: '#081b1a', bgBottom: '#050c0d', accent: '#2eb88a', accentLight: '#8cf0cd',
+    accentSoft: 'rgba(46, 184, 138, 0.15)', panel: 'rgba(12, 32, 31, 0.88)',
+    border: 'rgba(46, 184, 138, 0.48)', codeBg: 'rgba(46, 184, 138, 0.18)',
+    codeText: '#a5f7db', tag: "APPA'S PLAN · HIDDEN STAGE"
+  }
+};
+
+let state = loadState();
+let currentTheme = 'gold';
+let currentHints = [];
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return {
+    goalPieces: 10,
+    goalReward: '저녁 메뉴 선택권 + 간식',
+    players: [
+      { id: 'p1', name: '플레이어 1', pieces: 0 },
+      { id: 'p2', name: '플레이어 2', pieces: 0 }
+    ],
+    logs: [],
+    archive: []
+  };
+}
+
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+}
+
+function syncExternalEpisodes() {
+  const ext = window.APPAS_PLAN_DATA;
+  if (!ext || !Array.isArray(ext.episodes) || !ext.episodes.length) return;
+  ext.episodes.forEach(ep => {
+    const idx = state.archive.findIndex(a => a.id === ep.id);
+    if (idx >= 0) state.archive[idx] = { ...ep };
+    else state.archive.unshift({ ...ep });
+  });
+  saveState();
+  const target = ext.episodes.find(e => e.id === ext.currentEpisodeId) || ext.episodes[ext.episodes.length - 1];
+  if (target) loadEpisodeIntoEditor(target);
+}
+
+function loadEpisodeIntoEditor(item) {
+  document.getElementById('inEpisode').value = item.episode || 'EP.01';
+  document.getElementById('inTitle').value = item.title || '오늘의 하교 미션';
+  document.getElementById('inTime').value = item.time || '15분';
+  document.getElementById('inReward').value = item.reward || '성공 +2 ◆ · 노힌트 +1 ◆';
+  document.getElementById('inBody').value = item.body || '';
+  document.getElementById('inSecretAnswer').value = item.secretAnswer || '';
+  document.getElementById('inFooter').value = item.footer || '힌트 요청 시 -1 피스 · 준비되면 출발!';
+  currentTheme = item.theme || 'gold';
+  currentHints = Array.isArray(item.hints) ? item.hints : [];
+  document.querySelectorAll('.theme-pill').forEach(p => p.classList.toggle('active', p.dataset.theme === currentTheme));
+  renderHints();
+  renderCard();
+}
+
+function renderHints() {
+  const box = document.getElementById('hintBox');
+  if (!currentHints.length) {
+    box.innerHTML = '<div style="color:var(--muted); font-size:13px;">등록된 힌트가 없습니다.</div>';
+    return;
+  }
+  box.innerHTML = '';
+  currentHints.forEach((h, i) => {
+    const row = document.createElement('div');
+    row.className = 'hint-row';
+    row.innerHTML = `
+      <div>
+        <div class="hint-step">${i + 1}단계 힌트 (-1 피스)</div>
+        <div class="hint-text">${escapeHtml(h)}</div>
+      </div>
+      <button class="btn btn-sm">복사</button>
+    `;
+    row.querySelector('button').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(`[아빠스플랜 ${i + 1}단계 힌트]\n${h}`);
+        showToast(`${i + 1}단계 힌트를 복사했습니다!`);
+      } catch (e) { showToast('복사에 실패했습니다.'); }
+    });
+    box.appendChild(row);
+  });
+}
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+document.querySelectorAll('.theme-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('.theme-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    currentTheme = pill.dataset.theme;
+    renderCard();
+  });
+});
+
+const canvas = document.getElementById('cardCanvas');
+const ctx = canvas.getContext('2d');
+
+function tokenizeInline(line) {
+  const tokens = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0, m;
+  while ((m = regex.exec(line)) !== null) {
+    if (m.index > last) tokens.push({ type: 'text', text: line.slice(last, m.index) });
+    const raw = m[0];
+    if (raw.startsWith('**')) tokens.push({ type: 'bold', text: raw.slice(2, -2) });
+    else tokens.push({ type: 'code', text: raw.slice(1, -1) });
+    last = regex.lastIndex;
+  }
+  if (last < line.length) tokens.push({ type: 'text', text: line.slice(last) });
+  return tokens;
+}
+
+function measureToken(tok, baseSize) {
+  const ff = "'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif";
+  if (tok.type === 'bold') { ctx.font = `800 ${baseSize}px ${ff}`; return ctx.measureText(tok.text).width; }
+  if (tok.type === 'code') { ctx.font = `800 ${baseSize}px 'SF Mono', Menlo, monospace`; return ctx.measureText(tok.text).width + 22; }
+  ctx.font = `500 ${baseSize}px ${ff}`;
+  return ctx.measureText(tok.text).width;
+}
+
+function wrapTokens(tokens, maxWidth, baseSize) {
+  const lines = [];
+  let current = [], curW = 0;
+  for (const tok of tokens) {
+    if (tok.type === 'code') {
+      const w = measureToken(tok, baseSize);
+      if (curW + w > maxWidth && current.length > 0) { lines.push(current); current = [tok]; curW = w; }
+      else { current.push(tok); curW += w; }
+      continue;
+    }
+    let buf = '';
+    for (const ch of Array.from(tok.text)) {
+      const w = measureToken({ type: tok.type, text: buf + ch }, baseSize);
+      if (curW + w > maxWidth && (current.length > 0 || buf.length > 0)) {
+        if (buf) current.push({ type: tok.type, text: buf });
+        lines.push(current); current = []; curW = 0;
+        buf = ch === ' ' ? '' : ch;
+      } else buf += ch;
+    }
+    if (buf) {
+      const ft = { type: tok.type, text: buf };
+      current.push(ft); curW += measureToken(ft, baseSize);
+    }
+  }
+  if (current.length > 0) lines.push(current);
+  return lines.length ? lines : [[{ type: 'text', text: '' }]];
+}
+
+function drawRoundedRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function renderCard() {
+  const T = THEMES[currentTheme];
+  const ep = document.getElementById('inEpisode').value.trim() || 'EP.01';
+  const time = document.getElementById('inTime').value.trim() || '15분';
+  const reward = document.getElementById('inReward').value.trim() || '';
+  const title = document.getElementById('inTitle').value.trim() || '오늘의 하교 미션';
+  const body = document.getElementById('inBody').value;
+  const footer = document.getElementById('inFooter').value.trim() || '';
+
+  const W = 1080, padX = 88, contentW = W - padX * 2 - 72, baseSize = 31, lineH = 50;
+  const layoutBlocks = [];
+  for (const rl of body.split('\n')) {
+    const trimmed = rl.trim();
+    if (!trimmed) { layoutBlocks.push({ kind: 'spacer', height: 22 }); continue; }
+    if (/^`[^`]+`$/.test(trimmed)) { layoutBlocks.push({ kind: 'codebox', text: trimmed.slice(1, -1), height: 96 }); continue; }
+    if (/^\*\*STEP\s*\d+/i.test(trimmed)) { layoutBlocks.push({ kind: 'heading', text: trimmed.replace(/\*\*/g, ''), height: 64 }); continue; }
+    const wrapped = wrapTokens(tokenizeInline(trimmed), contentW, baseSize);
+    layoutBlocks.push({ kind: 'para', lines: wrapped, height: wrapped.length * lineH + 8 });
+  }
+
+  const bodyTotalH = layoutBlocks.reduce((acc, b) => acc + b.height, 0);
+  const headerH = 385, footerH = 165, boxPadY = 56;
+  const H = Math.max(1380, headerH + bodyTotalH + boxPadY * 2 + footerH);
+  canvas.width = W; canvas.height = H;
+  document.getElementById('sizeBadge').textContent = `${W} × ${H} px`;
+
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, T.bgTop); grad.addColorStop(1, T.bgBottom);
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.025)'; ctx.lineWidth = 1.5;
+  for (let x = -H; x < W + H; x += 90) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + H, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + H, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  ctx.restore();
+
+  drawRoundedRect(38, 38, W - 76, H - 76, 26);
+  ctx.strokeStyle = T.border; ctx.lineWidth = 2.5; ctx.stroke();
+  drawRoundedRect(50, 50, W - 100, H - 100, 20);
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke();
+
+  ctx.fillStyle = T.accent;
+  [[68, 68], [W - 68, 68], [68, H - 68], [W - 68, H - 68]].forEach(([cx, cy]) => {
+    ctx.beginPath(); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx + 8, cy);
+    ctx.lineTo(cx, cy + 8); ctx.lineTo(cx - 8, cy); ctx.closePath(); ctx.fill();
+  });
+
+  const ff = "'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.textAlign = 'center';
+  ctx.fillStyle = T.accent; ctx.font = `800 22px ${ff}`;
+  ctx.fillText(`◆  ${T.tag}  ·  ${ep}  ◆`, W / 2, 128);
+
+  ctx.fillStyle = '#ffffff'; ctx.font = `900 58px ${ff}`;
+  ctx.fillText(title, W / 2, 212);
+
+  const metaText = reward ? `제한 시간 ${time}   |   ${reward}` : `제한 시간 ${time}`;
+  ctx.font = `700 24px ${ff}`;
+  const pillW = Math.min(W - 180, ctx.measureText(metaText).width + 64);
+  drawRoundedRect((W - pillW) / 2, 252, pillW, 54, 27);
+  ctx.fillStyle = T.accentSoft; ctx.fill();
+  ctx.strokeStyle = T.border; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = T.accentLight; ctx.fillText(metaText, W / 2, 287);
+
+  const divGrad = ctx.createLinearGradient(padX, 0, W - padX, 0);
+  divGrad.addColorStop(0, 'transparent'); divGrad.addColorStop(0.5, T.accent); divGrad.addColorStop(1, 'transparent');
+  ctx.strokeStyle = divGrad; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(padX, 342); ctx.lineTo(W - padX, 342); ctx.stroke();
+
+  const panelTop = headerH - 12, panelH = bodyTotalH + boxPadY * 2;
+  drawRoundedRect(padX, panelTop, W - padX * 2, panelH, 20);
+  ctx.fillStyle = T.panel; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = 1.5; ctx.stroke();
+
+  let curY = panelTop + boxPadY;
+  const startX = padX + 36;
+  ctx.textAlign = 'left';
+
+  for (const blk of layoutBlocks) {
+    if (blk.kind === 'spacer') { curY += blk.height; continue; }
+    if (blk.kind === 'heading') {
+      curY += 10; ctx.fillStyle = T.accentLight; ctx.font = `900 33px ${ff}`;
+      ctx.fillText(`◆ ${blk.text}`, startX, curY + 30); curY += blk.height - 10; continue;
+    }
+    if (blk.kind === 'codebox') {
+      const boxY = curY + 6, boxH = 74;
+      drawRoundedRect(startX, boxY, contentW, boxH, 14);
+      ctx.fillStyle = T.codeBg; ctx.fill();
+      ctx.strokeStyle = T.border; ctx.lineWidth = 2; ctx.stroke();
+      ctx.textAlign = 'center'; ctx.fillStyle = T.codeText;
+      ctx.font = `900 40px 'SF Mono', Menlo, monospace`;
+      ctx.fillText(blk.text, startX + contentW / 2, boxY + 51);
+      ctx.textAlign = 'left'; curY += blk.height; continue;
+    }
+    if (blk.kind === 'para') {
+      for (const lineTokens of blk.lines) {
+        let x = startX; const baseline = curY + 33;
+        for (const tok of lineTokens) {
+          if (tok.type === 'code') {
+            ctx.font = `800 ${baseSize}px 'SF Mono', Menlo, monospace`;
+            const tw = ctx.measureText(tok.text).width;
+            drawRoundedRect(x, baseline - 31, tw + 20, 40, 8);
+            ctx.fillStyle = T.codeBg; ctx.fill();
+            ctx.fillStyle = T.codeText; ctx.fillText(tok.text, x + 10, baseline);
+            x += tw + 24;
+          } else if (tok.type === 'bold') {
+            ctx.font = `800 ${baseSize}px ${ff}`; ctx.fillStyle = T.accentLight;
+            ctx.fillText(tok.text, x, baseline); x += ctx.measureText(tok.text).width;
+          } else {
+            ctx.font = `500 ${baseSize}px ${ff}`; ctx.fillStyle = '#ece9df';
+            ctx.fillText(tok.text, x, baseline); x += ctx.measureText(tok.text).width;
+          }
+        }
+        curY += lineH;
+      }
+      curY += 8;
+    }
+  }
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(243, 241, 234, 0.72)'; ctx.font = `600 24px ${ff}`;
+  ctx.fillText(footer, W / 2, H - 95);
+}
+
+['inEpisode', 'inTime', 'inReward', 'inTitle', 'inBody', 'inFooter'].forEach(id => {
+  document.getElementById(id).addEventListener('input', renderCard);
+});
+
+// iPhone Web Share API + Mac Download fallback
+document.getElementById('btnShareOrDownload').addEventListener('click', async () => {
+  const ep = (document.getElementById('inEpisode').value.trim() || 'EP01').replace(/[^a-zA-Z0-9_-]/g, '');
+  const filename = `appas_plan_${ep}.png`;
+  try {
+    const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+    const file = new File([blob], filename, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: `아빠스플랜 ${ep}` });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+  showToast(`${filename} 저장 완료!`);
+});
+
+function buildWhatsAppText() {
+  const ep = document.getElementById('inEpisode').value.trim();
+  const title = document.getElementById('inTitle').value.trim();
+  const time = document.getElementById('inTime').value.trim();
+  const reward = document.getElementById('inReward').value.trim();
+  const body = document.getElementById('inBody').value.trim();
+  const footer = document.getElementById('inFooter').value.trim();
+  return `[아빠스플랜 : ${ep}] ${title}\n제한 시간: ${time} | ${reward}\n\n${body}\n\n${footer}`;
+}
+
+document.getElementById('btnCopyText').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(buildWhatsAppText());
+    showToast('왓츠앱용 텍스트를 복사했습니다!');
+  } catch (e) { showToast('복사에 실패했습니다.'); }
+});
+
+document.getElementById('btnWhatsApp').addEventListener('click', () => {
+  window.open(`https://wa.me/?text=${encodeURIComponent(buildWhatsAppText())}`, '_blank');
+});
+
+document.getElementById('btnSaveArchive').addEventListener('click', () => {
+  const item = {
+    id: 'custom_' + Date.now(),
+    date: new Date().toLocaleDateString('ko-KR'),
+    episode: document.getElementById('inEpisode').value.trim() || 'EP',
+    title: document.getElementById('inTitle').value.trim() || '미션',
+    time: document.getElementById('inTime').value.trim(),
+    reward: document.getElementById('inReward').value.trim(),
+    body: document.getElementById('inBody').value,
+    secretAnswer: document.getElementById('inSecretAnswer').value.trim() || '(미입력)',
+    footer: document.getElementById('inFooter').value.trim(),
+    theme: currentTheme,
+    hints: [...currentHints]
+  };
+  state.archive.unshift(item);
+  saveState(); renderArchive();
+  showToast(`${item.episode} 보관함에 저장했습니다!`);
+});
+
+function renderPlayers() {
+  const grid = document.getElementById('playersGrid');
+  const goal = Math.max(1, parseInt(state.goalPieces, 10) || 10);
+  document.getElementById('goalPieces').value = goal;
+  document.getElementById('goalReward').value = state.goalReward;
+
+  grid.innerHTML = '';
+  state.players.forEach(p => {
+    const pct = Math.min(100, Math.max(0, Math.round((p.pieces / goal) * 100)));
+    const remaining = Math.max(0, goal - p.pieces);
+    const card = document.createElement('div');
+    card.className = 'player-card';
+    card.innerHTML = `
+      <div class="player-header">
+        <div class="player-name">${escapeHtml(p.name)}</div>
+        <div class="piece-badge">◆ ${p.pieces} 피스</div>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span>목표: ${escapeHtml(state.goalReward)}</span>
+          <span>${remaining === 0 ? '보상 달성!' : remaining + '피스 남음'}</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+      </div>
+      <div class="piece-actions">
+        <button class="piece-btn plus" data-id="${p.id}" data-delta="2" data-reason="미션 성공">+2 성공</button>
+        <button class="piece-btn plus" data-id="${p.id}" data-delta="1" data-reason="노힌트">+1 보너스</button>
+        <button class="piece-btn minus" data-id="${p.id}" data-delta="-1" data-reason="힌트 구매">-1 힌트</button>
+        <button class="piece-btn" data-id="${p.id}" data-action="reset">초기화</button>
+      </div>
+      <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+        <button class="btn btn-sm btn-danger" data-id="${p.id}" data-action="delete" style="padding:4px 8px; font-size:11px;">삭제</button>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+
+  grid.querySelectorAll('.piece-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = state.players.find(x => x.id === btn.dataset.id);
+      if (!p) return;
+      if (btn.dataset.action === 'reset') {
+        p.pieces = 0; addLog(`${p.name} 피스 초기화 (보상 교환)`);
+      } else {
+        const delta = parseInt(btn.dataset.delta, 10);
+        p.pieces = Math.max(0, p.pieces + delta);
+        addLog(`${p.name} ${delta > 0 ? '+' + delta : delta} 피스 (${btn.dataset.reason}) → ${p.pieces} 피스`);
+      }
+      saveState(); renderPlayers(); renderLogs();
+    });
+  });
+
+  grid.querySelectorAll('[data-action="delete"]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.players = state.players.filter(x => x.id !== btn.dataset.id);
+      saveState(); renderPlayers();
+    });
+  });
+}
+
+function addLog(text) {
+  const now = new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  state.logs.unshift({ time: now, text });
+  if (state.logs.length > 40) state.logs.pop();
+}
+
+function renderLogs() {
+  const list = document.getElementById('logList');
+  if (!state.logs.length) {
+    list.innerHTML = '<div style="color:var(--muted); font-size:13px;">아직 기록이 없습니다.</div>';
+    return;
+  }
+  list.innerHTML = state.logs.map(l => `
+    <div class="log-item">
+      <span style="font-size:13px;">${escapeHtml(l.text)}</span>
+      <span style="font-size:12px; color:var(--muted);">${escapeHtml(l.time)}</span>
+    </div>
+  `).join('');
+}
+
+document.getElementById('btnAddPlayer').addEventListener('click', () => {
+  const inp = document.getElementById('newPlayerName');
+  const name = inp.value.trim();
+  if (!name) return;
+  state.players.push({ id: 'p_' + Date.now(), name, pieces: 0 });
+  inp.value = ''; saveState(); renderPlayers();
+  showToast(`${name} 추가 완료`);
+});
+
+document.getElementById('goalPieces').addEventListener('input', e => {
+  state.goalPieces = parseInt(e.target.value, 10) || 10; saveState(); renderPlayers();
+});
+document.getElementById('goalReward').addEventListener('input', e => {
+  state.goalReward = e.target.value; saveState(); renderPlayers();
+});
+document.getElementById('btnClearLog').addEventListener('click', () => {
+  state.logs = []; saveState(); renderLogs();
+});
+
+document.getElementById('btnExportData').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'appas_plan_backup.json'; a.click();
+  showToast('백업 파일 저장 완료');
+});
+document.getElementById('btnImportData').addEventListener('click', () => document.getElementById('importFile').click());
+document.getElementById('importFile').addEventListener('change', e => {
+  const file = e.target.files[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      state = JSON.parse(reader.result); saveState();
+      renderPlayers(); renderLogs(); renderArchive();
+      showToast('백업 데이터를 불러왔습니다!');
+    } catch (err) { showToast('올바른 백업 파일이 아닙니다.'); }
+  };
+  reader.readAsText(file);
+});
+
+function renderArchive() {
+  const list = document.getElementById('archiveList');
+  if (!state.archive.length) {
+    list.innerHTML = '<div style="color:var(--muted); font-size:13px;">저장된 에피소드가 없습니다.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  state.archive.forEach(item => {
+    const div = document.createElement('div');
+    div.className = 'archive-item';
+    div.innerHTML = `
+      <div>
+        <div style="font-weight:800; color:var(--gold-light); margin-bottom:4px;">${escapeHtml(item.episode)} · ${escapeHtml(item.title)} <span style="font-weight:400; color:var(--muted); font-size:12px;">(${escapeHtml(item.date || '')})</span></div>
+        <div style="font-size:13px; color:var(--muted);">정답: <span class="spoiler">${escapeHtml(item.secretAnswer || '(미입력)')}</span></div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-sm" data-load="${item.id}">불러오기</button>
+        <button class="btn btn-sm btn-danger" data-del="${item.id}">삭제</button>
+      </div>
+    `;
+    div.querySelector('.spoiler').addEventListener('click', e => e.target.classList.toggle('revealed'));
+    div.querySelector('[data-load]').addEventListener('click', () => {
+      loadEpisodeIntoEditor(item);
+      document.querySelector('[data-tab="studio"]').click();
+      showToast(`${item.episode} 불러오기 완료!`);
+    });
+    div.querySelector('[data-del]').addEventListener('click', () => {
+      state.archive = state.archive.filter(x => x.id !== item.id);
+      saveState(); renderArchive();
+    });
+    list.appendChild(div);
+  });
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+}
+
+// Cache-busted dynamic load of episodes.js so iPhone Safari always gets the latest episode!
+const epScript = document.createElement('script');
+epScript.src = './episodes.js?t=' + Date.now();
+epScript.onload = () => {
+  syncExternalEpisodes();
+  renderPlayers();
+  renderLogs();
+  renderArchive();
+};
+epScript.onerror = () => {
+  renderCard();
+  renderPlayers();
+  renderLogs();
+  renderArchive();
+};
+document.body.appendChild(epScript);
+</script>
+</body>
+</html>
