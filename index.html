@@ -261,6 +261,19 @@
       <div>
         <div class="card">
           <div class="section-title">
+            <span>새 회차 자동 채우기 (복붙 1번)</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-sm" id="btnPasteClipboard">클립보드 붙여넣기</button>
+              <button class="btn btn-primary btn-sm" id="btnAutoFill">자동 채우기</button>
+            </div>
+          </div>
+          <div class="field">
+            <textarea id="rawSmartPaste" rows="3" placeholder="제미나이가 만들어 준 새 회차 문제(정답·힌트 포함)를 통째로 붙여넣고 [자동 채우기]를 누르세요."></textarea>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
             <span>미션 카드 편집</span>
             <div class="theme-pills" id="themePills">
               <button class="theme-pill active" data-theme="gold">골드</button>
@@ -501,6 +514,84 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.classList.add('active');
     document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
   });
+});
+
+function parseAndFillFromText(raw) {
+  const text = (raw || '').trim();
+  if (!text) {
+    showToast('붙여넣은 문제 텍스트가 없습니다.');
+    return;
+  }
+  const lines = text.split('\n').map(l => l.replace(/^>\s?/, '').trimEnd());
+
+  const epMatch = text.match(/EP\.?\s*(\d+)/i) || text.match(/(\d+)\s*회차/);
+  if (epMatch) {
+    const num = String(epMatch[1]).padStart(2, '0');
+    document.getElementById('inEpisode').value = `EP.${num}`;
+  }
+
+  const timeMatch = text.match(/(\d+\s*분)/);
+  if (timeMatch) document.getElementById('inTime').value = timeMatch[1].replace(/\s+/, '');
+
+  const titleLine = lines.find(l => /^제목\s*[:：]/.test(l)) || lines.find(l => /\[.*EP\.?\s*\d+.*\]\s*.+/.test(l));
+  if (titleLine) {
+    let t = titleLine.replace(/^제목\s*[:：]\s*/, '').replace(/^.*\[[^\]]+\]\s*/, '').replace(/\*\*/g, '').trim();
+    if (t) document.getElementById('inTitle').value = t;
+  }
+
+  if (/데스매치|긴급|야간/.test(text)) currentTheme = 'crimson';
+  else if (/히든|보너스|스페셜/.test(text)) currentTheme = 'emerald';
+  else currentTheme = 'gold';
+  document.querySelectorAll('.theme-pill').forEach(p => p.classList.toggle('active', p.dataset.theme === currentTheme));
+
+  const hints = [];
+  let secretAnswer = '';
+  const bodyLines = [];
+  let inMetaFooter = false;
+
+  for (const rawLine of lines) {
+    const clean = rawLine.trim();
+    if (/^(\*\*)?(정답|아빠용\s*정답)\s*[:：]/.test(clean)) {
+      secretAnswer = clean.replace(/^(\*\*)?(정답|아빠용\s*정답)\s*[:：]\s*(\*\*)?/, '').trim();
+      inMetaFooter = true;
+      continue;
+    }
+    const hintM = clean.match(/^[-•*]?\s*(\*\*)?([1-3]단계\s*힌트|힌트\s*[1-3])[^:：]*[:：]\s*(\*\*)?(.*)/);
+    if (hintM) {
+      hints.push(hintM[4].replace(/^["']|["']$/g, '').trim());
+      inMetaFooter = true;
+      continue;
+    }
+    if (/^(부모님용|아빠용)\s*(해설|정답|힌트)/.test(clean)) {
+      inMetaFooter = true;
+      continue;
+    }
+    if (inMetaFooter) continue;
+    if (/^\[.*(아빠스플랜|DEVIL|EP\.?\s*\d+)/i.test(clean) || /^제목\s*[:：]/.test(clean) || /^제한\s*시간\s*[:：]/.test(clean)) continue;
+    bodyLines.push(rawLine.replace(/^\s*-\s+/, '• '));
+  }
+
+  if (secretAnswer) document.getElementById('inSecretAnswer').value = secretAnswer;
+  if (hints.length) { currentHints = hints; renderHints(); }
+  if (bodyLines.join('\n').trim()) document.getElementById('inBody').value = bodyLines.join('\n').trim();
+
+  renderCard();
+  showToast('새 회차 카드와 힌트를 자동으로 채웠습니다!');
+}
+
+document.getElementById('btnAutoFill').addEventListener('click', () => {
+  parseAndFillFromText(document.getElementById('rawSmartPaste').value);
+});
+
+document.getElementById('btnPasteClipboard').addEventListener('click', async () => {
+  try {
+    const clip = await navigator.clipboard.readText();
+    if (!clip) { showToast('클립보드가 비어 있습니다.'); return; }
+    document.getElementById('rawSmartPaste').value = clip;
+    parseAndFillFromText(clip);
+  } catch (e) {
+    showToast('칸을 길게 눌러 붙여넣기 후 [자동 채우기]를 누르세요.');
+  }
 });
 
 document.querySelectorAll('.theme-pill').forEach(pill => {
