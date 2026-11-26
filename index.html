@@ -726,6 +726,14 @@ document.querySelectorAll('#themePills .pill').forEach(pill => {
 function parseAndFillFromText(raw) {
   const text = (raw || '').trim();
   if (!text) { showToast('붙여넣은 문제 텍스트가 없습니다.'); return; }
+  if (/게임\s*미션|게임을\s*클리어|지뢰찾기|무한의\s*계단|인디언\s*포커/.test(text) && !/STEP\s*1/i.test(text)) {
+    const tabBtn = document.querySelector('[data-tab="games"]');
+    if (tabBtn) tabBtn.click();
+    if (typeof window.appasAutoFillGameMission === 'function') {
+      window.appasAutoFillGameMission(text);
+      return;
+    }
+  }
   const lines = text.split('\n').map(l => l.replace(/^>\s?/, '').trimEnd());
 
   const epMatch = text.match(/EP\.?\s*(\d+)/i) || text.match(/(\d+)\s*회차/);
@@ -1462,6 +1470,10 @@ epScript.src = './episodes.js?t=' + Date.now();
 epScript.onload = () => { syncExternalEpisodes(); renderPlayers(); renderLogs(); renderArchive(); };
 epScript.onerror = () => { renderCard(); renderPlayers(); renderLogs(); renderArchive(); };
 document.body.appendChild(epScript);
+
+const peerScript = document.createElement('script');
+peerScript.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+document.body.appendChild(peerScript);
 
 const gameScript = document.createElement('script');
 gameScript.src = './games.js?t=' + Date.now();

@@ -17,7 +17,37 @@
     }
   }
 
+  function esc(str) {
+    return String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+  }
+
+  function getPlayBaseUrl() {
+    try { return new URL('play.html', location.href).href; }
+    catch (e) { return 'play.html'; }
+  }
+
+  const urlParams = new URLSearchParams(location.search);
+  const initialRoomCode = urlParams.get('room') || '';
+  const activeMission = urlParams.get('loc') ? {
+    g: urlParams.get('g') || (initialRoomCode ? 'poker' : 'mines'),
+    ep: urlParams.get('ep') || 'MISSION',
+    loc: urlParams.get('loc')
+  } : null;
+
   function buildAwardBar(reason) {
+    if (activeMission && activeMission.loc) {
+      const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+      return `
+        <div style="margin-top:12px; padding:16px 14px; background:linear-gradient(145deg, rgba(212,175,55,0.28), rgba(18,25,45,0.95)); border:2px solid #f4dc8c; border-radius:14px; text-align:center; box-shadow:0 0 24px rgba(212,175,55,0.35);">
+          <div style="font-size:12px; font-weight:800; letter-spacing:0.08em; color:#f4dc8c; margin-bottom:6px;">🔓 MISSION CLEAR · 비밀 정답 공개 (${now})</div>
+          <div style="font-size:13px; color:#d8d5cc; margin-bottom:6px;">${esc(activeMission.ep || '오늘의 정답')}</div>
+          <div style="font-size:25px; font-weight:900; color:#ffffff; padding:10px 14px; background:rgba(0,0,0,0.45); border-radius:10px; border:1px solid rgba(244,220,140,0.5); margin-bottom:8px;">
+            ✨ ${esc(activeMission.loc)}
+          </div>
+          <div style="font-size:12px; color:#f4dc8c;">이 화면을 캡쳐해 왓츠앱으로 아빠에게 보내세요!</div>
+        </div>
+      `;
+    }
     if (window.APPAS_KIDS_MODE) {
       const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
       return `
@@ -28,8 +58,8 @@
     }
     return `
       <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:12px;">
-        <button class="btn btn-primary btn-sm" data-award="0" data-reason="${reason}">YB +1 피스 적립</button>
-        <button class="btn btn-primary btn-sm" data-award="1" data-reason="${reason}">YN +1 피스 적립</button>
+        <button class="btn btn-primary btn-sm" data-award="0" data-reason="${esc(reason)}">YB +1 피스 적립</button>
+        <button class="btn btn-primary btn-sm" data-award="1" data-reason="${esc(reason)}">YN +1 피스 적립</button>
       </div>
     `;
   }
@@ -45,111 +75,227 @@
   }
 
   // =========================================================================
-  // GAME 1: 데블스 인디언 포커 (1~10 두뇌 심리전)
+  // GAME 1: 데블스 인디언 포커 (서로 다른 폰 실시간 2인 대전 + VS AI)
   // =========================================================================
   function initPoker(root) {
+    let mode = 'online';
     let chipsA = 15, chipsB = 15, pot = 0, cardA = 0, cardB = 0, round = 1;
-    let phase = 'bet'; // 'bet' | 'reveal' | 'gameover'
-    let mode = 'ai';   // 'ai' | '2p'
-    let turn2p = 'A';  // 'A' (YB) or 'B' (YN)
-    let betA = 0, betB = 0;
+    let phase = 'lobby';
+    let turn = 'A';
+    let betA = 0, betB = 0, lastMsg = '';
+    let peer = null, conn = null, myRole = null, roomCode = '', netStatus = '';
 
     function drawCard() { return Math.floor(Math.random() * 10) + 1; }
 
-    function startRound() {
-      if (chipsA <= 0 || chipsB <= 0) { phase = 'gameover'; render(); return; }
-      cardA = drawCard();
-      cardB = drawCard();
-      chipsA -= 1; chipsB -= 1; pot = 2;
-      betA = 1; betB = 1;
-      phase = 'bet';
-      turn2p = 'A';
-      render();
+    function cleanupPeer() {
+      try { if (conn) conn.close(); } catch (e) {}
+      try { if (peer) peer.destroy(); } catch (e) {}
+      peer = null; conn = null; myRole = null; roomCode = ''; netStatus = '';
     }
 
-    function resetGame(newMode) {
-      if (newMode) mode = newMode;
-      chipsA = 15; chipsB = 15; round = 1;
-      startRound();
+    function syncToGuest() {
+      if (myRole === 'A' && conn && conn.open) {
+        conn.send({ type: 'sync', chipsA, chipsB, pot, cardA, cardB, round, phase, turn, betA, betB, lastMsg });
+      }
+    }
+
+    function hostStartRound() {
+      if (chipsA <= 0 || chipsB <= 0) { phase = 'gameover'; syncToGuest(); render(); return; }
+      cardA = drawCard(); cardB = drawCard();
+      chipsA -= 1; chipsB -= 1; pot = 2; betA = 1; betB = 1;
+      phase = 'bet'; turn = 'A'; lastMsg = '';
+      syncToGuest(); render();
+    }
+
+    function hostHandleAction(who, action) {
+      if (phase === 'reveal' && action === 'next') { hostStartRound(); return; }
+      if (phase === 'gameover' && action === 'restart') { chipsA = 15; chipsB = 15; round = 1; hostStartRound(); return; }
+      if (phase !== 'bet' || turn !== who) return;
+
+      if (who === 'A') {
+        if (action === 'fold') {
+          const pen = cardA === 10 ? Math.min(3, chipsA) : 0;
+          chipsA -= pen; chipsB += pot + pen;
+          lastMsg = pen ? `YB가 10을 들고 포기! 페널티(-${pen}) 포함 YN 승리` : `YB 포기! YN이 ${pot}칩 획득`;
+          phase = 'reveal'; round++;
+        } else {
+          const add = action === 'allin' ? Math.min(3, chipsA) : Math.min(1, chipsA);
+          chipsA -= add; pot += add; betA += add;
+          turn = 'B';
+          lastMsg = `YB가 +${add}칩 베팅! YN 차례입니다.`;
+        }
+      } else if (who === 'B') {
+        if (action === 'fold') {
+          const pen = cardB === 10 ? Math.min(3, chipsB) : 0;
+          chipsB -= pen; chipsA += pot + pen;
+          lastMsg = pen ? `YN이 10을 들고 포기! 페널티(-${pen}) 포함 YB 승리` : `YN 포기! YB가 ${pot}칩 획득`;
+          phase = 'reveal'; round++;
+        } else {
+          const match = Math.min(Math.max(0, betA - betB), chipsB);
+          chipsB -= match; pot += match;
+          phase = 'reveal'; round++;
+          if (cardA > cardB) { chipsA += pot; lastMsg = `YB 승리! (YB ${cardA} vs YN ${cardB}) → +${pot}칩`; }
+          else if (cardB > cardA) { chipsB += pot; lastMsg = `YN 승리! (YB ${cardA} vs YN ${cardB}) → +${pot}칩`; }
+          else { chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); lastMsg = `무승부! (${cardA} vs ${cardB})`; }
+        }
+      }
+      if (phase === 'reveal' && (chipsA <= 0 || chipsB <= 0)) phase = 'gameover';
+      syncToGuest(); render();
+    }
+
+    function createOnlineRoom() {
+      if (typeof Peer === 'undefined') { netStatus = '실시간 연결 모듈 로딩 중... 잠시 후 다시 눌러주세요.'; render(); return; }
+      cleanupPeer();
+      myRole = 'A';
+      roomCode = String(Math.floor(1000 + Math.random() * 9000));
+      netStatus = `방 코드 [${roomCode}] 생성 중...`;
+      phase = 'lobby'; render();
+
+      peer = new Peer('appasplan-poker-' + roomCode);
+      peer.on('open', () => {
+        netStatus = `방 코드 [${roomCode}] 준비 완료! 상대방(YN) 접속 대기 중...`;
+        render();
+      });
+      peer.on('connection', c => {
+        conn = c;
+        conn.on('open', () => {
+          netStatus = '연결 완료! 실시간 대전 시작!';
+          chipsA = 15; chipsB = 15; round = 1;
+          hostStartRound();
+        });
+        conn.on('data', d => { if (d && d.type === 'action') hostHandleAction('B', d.action); });
+        conn.on('close', () => { netStatus = '상대방 연결이 끊어졌습니다.'; phase = 'lobby'; render(); });
+      });
+      peer.on('error', err => { netStatus = '연결 오류: ' + (err.type || '다시 시도해 주세요'); render(); });
+    }
+
+    function joinOnlineRoom(code) {
+      const clean = String(code || '').replace(/[^0-9]/g, '');
+      if (clean.length !== 4) { netStatus = '4자리 숫자 방 코드를 입력하세요.'; render(); return; }
+      if (typeof Peer === 'undefined') { setTimeout(() => joinOnlineRoom(clean), 600); return; }
+      cleanupPeer();
+      myRole = 'B';
+      roomCode = clean;
+      netStatus = `방 [${roomCode}]에 연결하는 중...`;
+      phase = 'lobby'; render();
+
+      peer = new Peer();
+      peer.on('open', () => {
+        conn = peer.connect('appasplan-poker-' + roomCode);
+        conn.on('open', () => { netStatus = '방장(YB)과 연결되었습니다! 카드 배분 중...'; render(); });
+        conn.on('data', d => {
+          if (d && d.type === 'sync') {
+            chipsA = d.chipsA; chipsB = d.chipsB; pot = d.pot;
+            cardA = d.cardA; cardB = d.cardB; round = d.round;
+            phase = d.phase; turn = d.turn; betA = d.betA; betB = d.betB; lastMsg = d.lastMsg;
+            render();
+          }
+        });
+        conn.on('close', () => { netStatus = '방장과의 연결이 종료되었습니다.'; phase = 'lobby'; render(); });
+      });
+      peer.on('error', () => { netStatus = '방을 찾을 수 없습니다. 방 코드를 확인하세요.'; render(); });
+    }
+
+    function sendMyAction(action) {
+      if (mode === 'ai') { resolveAI(action); return; }
+      if (myRole === 'A') hostHandleAction('A', action);
+      else if (myRole === 'B' && conn && conn.open) conn.send({ type: 'action', action });
+    }
+
+    function startSoloAI() {
+      cleanupPeer(); mode = 'ai'; chipsA = 15; chipsB = 15; round = 1;
+      cardA = drawCard(); cardB = drawCard(); chipsA -= 1; chipsB -= 1; pot = 2;
+      phase = 'bet'; lastMsg = ''; render();
     }
 
     function resolveAI(action) {
-      let msg = '';
+      if (action === 'next') {
+        if (chipsA <= 0 || chipsB <= 0) { phase = 'gameover'; render(); return; }
+        cardA = drawCard(); cardB = drawCard(); chipsA -= 1; chipsB -= 1; pot = 2;
+        phase = 'bet'; lastMsg = ''; render(); return;
+      }
+      if (action === 'restart') { startSoloAI(); return; }
       if (action === 'fold') {
-        let penalty = 0;
-        if (cardA === 10) {
-          penalty = Math.min(3, chipsA);
-          chipsA -= penalty;
-          chipsB += pot + penalty;
-          msg = `내 카드가 10이었는데 포기! 페널티 -${penalty}칩 포함 AI 승리`;
-        } else {
-          chipsB += pot;
-          msg = `포기(폴드)했습니다. AI가 팟 ${pot}칩 획득!`;
-        }
+        const pen = cardA === 10 ? Math.min(3, chipsA) : 0;
+        chipsA -= pen; chipsB += pot + pen;
+        lastMsg = pen ? `내 카드가 10이었는데 포기! 페널티(-${pen}) 포함 AI 승리` : `포기! AI가 ${pot}칩 획득`;
       } else {
         const extra = action === 'allin' ? Math.min(3, chipsA, chipsB) : Math.min(1, chipsA, chipsB);
         chipsA -= extra; pot += extra;
-        // AI decision based on player's visible card (cardA) + slight bluff
         const aiFolds = (cardA >= 9 && extra >= 3 && Math.random() < 0.65) || (cardA === 10 && Math.random() < 0.5);
         if (aiFolds) {
-          let pen = cardB === 10 ? Math.min(3, chipsB) : 0;
-          chipsB -= pen;
-          chipsA += pot + pen;
-          msg = pen ? `AI가 10을 들고 포기! 페널티 포함 ${pot + pen}칩 획득!` : `AI가 겁먹고 포기! 내가 ${pot}칩 획득!`;
+          const pen = cardB === 10 ? Math.min(3, chipsB) : 0;
+          chipsB -= pen; chipsA += pot + pen;
+          lastMsg = `AI가 겁먹고 포기! 내가 ${pot + pen}칩 획득!`;
         } else {
           chipsB -= extra; pot += extra;
-          if (cardA > cardB) {
-            chipsA += pot;
-            msg = `승리! 내 카드(${cardA}) > AI 카드(${cardB}) → +${pot}칩`;
-          } else if (cardB > cardA) {
-            chipsB += pot;
-            msg = `패배! 내 카드(${cardA}) < AI 카드(${cardB}) → AI가 ${pot}칩 획득`;
-          } else {
-            chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2);
-            msg = `무승부! (${cardA} vs ${cardB}) 칩을 나눠 가집니다.`;
-          }
+          if (cardA > cardB) { chipsA += pot; lastMsg = `승리! 내 카드(${cardA}) > AI(${cardB}) → +${pot}칩`; }
+          else if (cardB > cardA) { chipsB += pot; lastMsg = `패배! 내 카드(${cardA}) < AI(${cardB})`; }
+          else { chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); lastMsg = `무승부! (${cardA} vs ${cardB})`; }
         }
       }
-      phase = 'reveal';
-      round++;
-      render(msg);
+      phase = (chipsA <= 0 || chipsB <= 0) ? 'gameover' : 'reveal';
+      round++; render();
     }
 
-    function resolve2P(action) {
-      if (turn2p === 'A') {
-        if (action === 'fold') {
-          let pen = cardA === 10 ? Math.min(3, chipsA) : 0;
-          chipsA -= pen; chipsB += pot + pen;
-          phase = 'reveal'; round++;
-          render(pen ? `YB가 10을 들고 포기! 페널티 포함 YN 승리` : `YB 포기! YN이 ${pot}칩 획득`);
-          return;
+    function buildRoomInviteUrl() {
+      const params = new URLSearchParams({ g: 'poker', room: roomCode });
+      if (activeMission) { params.set('ep', activeMission.ep); params.set('loc', activeMission.loc); }
+      return `${getPlayBaseUrl()}?${params.toString()}`;
+    }
+
+    function render() {
+      const modeBar = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+          <div style="font-size:13px; color:var(--muted);">서로의 폰에서 상대 카드(1~10)만 보며 실시간 심리전!</div>
+          <div class="pills">
+            <button class="pill ${mode === 'online' ? 'active' : ''}" id="pkModeOnline">📡 실시간 2인 (각자 폰)</button>
+            <button class="pill ${mode === 'ai' ? 'active' : ''}" id="pkModeAI">🤖 혼자하기 (VS AI)</button>
+          </div>
+        </div>
+      `;
+
+      if (mode === 'online' && phase === 'lobby') {
+        const inviteHtml = (myRole === 'A' && roomCode) ? `
+          <div style="margin-top:14px; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px; text-align:center;">
+            <div style="font-size:12px; color:var(--muted);">방 코드</div>
+            <div style="font-size:34px; font-weight:900; letter-spacing:0.18em; color:var(--gold-light); margin:4px 0 10px;">${roomCode}</div>
+            <button class="btn btn-whatsapp" id="pkInviteWA" style="width:100%;">왓츠앱으로 상대방 초대 링크 보내기</button>
+          </div>
+        ` : '';
+        root.innerHTML = `
+          ${modeBar}
+          <div style="background:var(--panel-2); border:1px solid var(--border); border-radius:14px; padding:18px; text-align:center;">
+            <div style="font-size:15px; font-weight:800; color:var(--gold-light); margin-bottom:12px;">두 대의 폰을 실시간으로 연결하세요</div>
+            <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-bottom:14px;">
+              <button class="btn btn-primary" id="pkCreateRoom">방 만들기 (YB)</button>
+            </div>
+            <div style="display:flex; gap:8px; max-width:260px; margin:0 auto;">
+              <input type="text" id="pkJoinInput" maxlength="4" placeholder="4자리 방 코드" value="${esc(initialRoomCode)}" style="text-align:center; font-weight:800; letter-spacing:0.15em;" />
+              <button class="btn" id="pkJoinBtn" style="white-space:nowrap;">입장 (YN)</button>
+            </div>
+            ${netStatus ? `<div style="margin-top:12px; font-size:13px; color:#8be4ff;">${esc(netStatus)}</div>` : ''}
+            ${inviteHtml}
+          </div>
+        `;
+        root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
+        root.querySelector('#pkModeAI').onclick = startSoloAI;
+        root.querySelector('#pkCreateRoom').onclick = createOnlineRoom;
+        root.querySelector('#pkJoinBtn').onclick = () => joinOnlineRoom(root.querySelector('#pkJoinInput').value);
+        if (root.querySelector('#pkInviteWA')) {
+          root.querySelector('#pkInviteWA').onclick = () => {
+            const url = buildRoomInviteUrl();
+            const msg = `[아빠스플랜 인디언 포커 실시간 대전!]\n방 코드: ${roomCode}\n아래 링크를 눌러 바로 입장하세요 👇\n${url}`;
+            window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+          };
         }
-        const add = action === 'allin' ? Math.min(3, chipsA) : Math.min(1, chipsA);
-        chipsA -= add; pot += add; betA += add;
-        turn2p = 'handoff';
-        render('폰을 YN에게 넘겨주세요! (YB의 카드는 화면에 숨겨집니다)');
-      } else if (turn2p === 'B') {
-        if (action === 'fold') {
-          let pen = cardB === 10 ? Math.min(3, chipsB) : 0;
-          chipsB -= pen; chipsA += pot + pen;
-          phase = 'reveal'; round++;
-          render(pen ? `YN이 10을 들고 포기! 페널티 포함 YB 승리` : `YN 포기! YB가 ${pot}칩 획득`);
-          return;
-        }
-        const match = Math.min(Math.max(0, betA - betB), chipsB);
-        chipsB -= match; pot += match;
-        phase = 'reveal'; round++;
-        if (cardA > cardB) { chipsA += pot; render(`YB 승리! (YB ${cardA} vs YN ${cardB}) → +${pot}칩`); }
-        else if (cardB > cardA) { chipsB += pot; render(`YN 승리! (YB ${cardA} vs YN ${cardB}) → +${pot}칩`); }
-        else { chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); render(`무승부! (${cardA} vs ${cardB})`); }
+        return;
       }
-    }
 
-    function render(statusMsg = '') {
-      const nameA = mode === 'ai' ? '나 (도전자)' : 'YB';
-      const nameB = mode === 'ai' ? 'AI 딜러' : 'YN';
-      const showA = phase === 'reveal' || phase === 'gameover' || (mode === '2p' && turn2p === 'B');
-      const showB = phase === 'reveal' || phase === 'gameover' || mode === 'ai' || (mode === '2p' && turn2p === 'A');
+      const nameA = mode === 'ai' ? '나 (도전자)' : (myRole === 'A' ? 'YB (나)' : 'YB (상대)');
+      const nameB = mode === 'ai' ? 'AI 딜러' : (myRole === 'B' ? 'YN (나)' : 'YN (상대)');
+      const showA = phase === 'reveal' || phase === 'gameover' || (mode === 'online' && myRole === 'B');
+      const showB = phase === 'reveal' || phase === 'gameover' || mode === 'ai' || (mode === 'online' && myRole === 'A');
 
       const cardBox = (label, num, visible, chips) => `
         <div style="flex:1; min-width:135px; background:var(--panel-2); border:1px solid var(--border); border-radius:14px; padding:16px; text-align:center;">
@@ -175,42 +321,32 @@
             <button class="btn btn-sm" id="pkRestart" style="margin-top:10px;">새 게임 시작</button>
           </div>
         `;
-      } else if (mode === '2p' && turn2p === 'handoff') {
-        controls = `
-          <div style="text-align:center; padding:16px;">
-            <p style="margin:0 0 12px; font-size:14px; color:var(--gold-light);">${statusMsg}</p>
-            <button class="btn btn-primary" id="pkReadyB">YN 준비 완료 (YB 카드 보기)</button>
-          </div>
-        `;
       } else if (phase === 'bet') {
-        const who = mode === 'ai' ? '내 선택' : (turn2p === 'A' ? 'YB 차례' : 'YN 차례');
-        controls = `
+        const isMyTurn = mode === 'ai' || turn === myRole;
+        controls = isMyTurn ? `
           <div style="text-align:center; font-size:13px; color:var(--muted); margin-bottom:10px;">
-            <strong>${who}</strong> · 현재 팟: <strong style="color:var(--gold-light);">${pot} 칩</strong> (10을 들고 포기하면 -3칩 페널티!)
+            ${lastMsg ? `<div style="color:#8be4ff; margin-bottom:4px;">${esc(lastMsg)}</div>` : ''}
+            <strong>내 차례!</strong> · 현재 팟: <strong style="color:var(--gold-light);">${pot} 칩</strong> (10 포기 시 -3칩)
           </div>
           <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-            <button class="btn btn-primary" id="pkCall">${mode === '2p' && turn2p === 'B' ? '콜 (승부!)' : '베팅 (+1칩)'}</button>
-            ${!(mode === '2p' && turn2p === 'B') ? '<button class="btn" id="pkAllin" style="border-color:#d94858; color:#ff9ca7;">강하게 베팅 (+3칩)</button>' : ''}
+            <button class="btn btn-primary" id="pkCall">${mode === 'online' && myRole === 'B' ? '콜 (승부!)' : '베팅 (+1칩)'}</button>
+            ${!(mode === 'online' && myRole === 'B') ? '<button class="btn" id="pkAllin" style="border-color:#d94858; color:#ff9ca7;">강하게 베팅 (+3칩)</button>' : ''}
             <button class="btn btn-danger" id="pkFold">포기 (폴드)</button>
           </div>
+        ` : `
+          <div style="text-align:center; padding:14px; color:#8be4ff; font-weight:700;">⏳ 상대방이 베팅을 고민 중입니다... (현재 팟 ${pot}칩)</div>
         `;
       } else if (phase === 'reveal') {
         controls = `
           <div style="text-align:center;">
-            <div style="font-size:15px; font-weight:800; color:var(--gold-light); margin-bottom:12px;">${statusMsg}</div>
+            <div style="font-size:15px; font-weight:800; color:var(--gold-light); margin-bottom:12px;">${esc(lastMsg)}</div>
             <button class="btn btn-primary" id="pkNext">다음 라운드 (R${round})</button>
           </div>
         `;
       }
 
       root.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
-          <div style="font-size:13px; color:var(--muted);">상대 카드(1~10)만 보고 승부하는 데블스플랜 대표 심리전!</div>
-          <div class="pills">
-            <button class="pill ${mode === 'ai' ? 'active' : ''}" id="pkModeAI">혼자하기 (VS AI)</button>
-            <button class="pill ${mode === '2p' ? 'active' : ''}" id="pkMode2P">YB vs YN 2인 대전</button>
-          </div>
-        </div>
+        ${modeBar}
         <div style="display:flex; gap:14px; margin-bottom:16px; flex-wrap:wrap;">
           ${cardBox(nameA, cardA, showA, chipsA)}
           ${cardBox(nameB, cardB, showB, chipsB)}
@@ -218,18 +354,22 @@
         ${controls}
       `;
 
-      root.querySelector('#pkModeAI').onclick = () => resetGame('ai');
-      root.querySelector('#pkMode2P').onclick = () => resetGame('2p');
-      if (root.querySelector('#pkCall')) root.querySelector('#pkCall').onclick = () => mode === 'ai' ? resolveAI('call') : resolve2P('call');
-      if (root.querySelector('#pkAllin')) root.querySelector('#pkAllin').onclick = () => mode === 'ai' ? resolveAI('allin') : resolve2P('allin');
-      if (root.querySelector('#pkFold')) root.querySelector('#pkFold').onclick = () => mode === 'ai' ? resolveAI('fold') : resolve2P('fold');
-      if (root.querySelector('#pkReadyB')) root.querySelector('#pkReadyB').onclick = () => { turn2p = 'B'; render(); };
-      if (root.querySelector('#pkNext')) root.querySelector('#pkNext').onclick = startRound;
-      if (root.querySelector('#pkRestart')) root.querySelector('#pkRestart').onclick = () => resetGame(mode);
+      root.querySelector('#pkModeOnline').onclick = () => { cleanupPeer(); mode = 'online'; phase = 'lobby'; render(); };
+      root.querySelector('#pkModeAI').onclick = startSoloAI;
+      if (root.querySelector('#pkCall')) root.querySelector('#pkCall').onclick = () => sendMyAction('call');
+      if (root.querySelector('#pkAllin')) root.querySelector('#pkAllin').onclick = () => sendMyAction('allin');
+      if (root.querySelector('#pkFold')) root.querySelector('#pkFold').onclick = () => sendMyAction('fold');
+      if (root.querySelector('#pkNext')) root.querySelector('#pkNext').onclick = () => sendMyAction('next');
+      if (root.querySelector('#pkRestart')) root.querySelector('#pkRestart').onclick = () => sendMyAction('restart');
       bindAwardButtons(root);
     }
 
-    startRound();
+    if (initialRoomCode) {
+      mode = 'online'; phase = 'lobby'; render();
+      setTimeout(() => joinOnlineRoom(initialRoomCode), 400);
+    } else {
+      phase = 'lobby'; render();
+    }
   }
 
   // =========================================================================
@@ -577,11 +717,146 @@
     resetStairs();
   }
 
+  function buildMissionShareCard() {
+    return `
+      <div class="card" style="margin-bottom:18px; border-color:var(--border-strong); background:linear-gradient(155deg, #161f38, #0f1526);">
+        <div class="section-title">
+          <span>🎯 게임 미션 자동 채우기 & 왓츠앱 공유</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-sm" id="btnPasteGameMission">클립보드 붙여넣기</button>
+            <button class="btn btn-primary btn-sm" id="btnFillGameMission">자동 채우기</button>
+          </div>
+        </div>
+        <div class="field">
+          <textarea id="gmRawPaste" rows="2" placeholder="제미나이가 준 게임 미션 텍스트(게임/질문/정답)를 붙여넣고 [자동 채우기]를 누르세요."></textarea>
+        </div>
+        <div class="row-3 field">
+          <div>
+            <label>미션 게임</label>
+            <select id="gmGame">
+              <option value="mines">💣 지뢰찾기 클리어</option>
+              <option value="stairs">🏃‍♂️ 무한의 계단 (50층 돌파)</option>
+              <option value="poker">🃏 인디언 포커 AI 승리</option>
+            </select>
+          </div>
+          <div>
+            <label>질문 / 미션 제목</label>
+            <input type="text" id="gmEp" value="아빠가 너희에게 하고 싶은 말" placeholder="예: 오늘 아빠가 기다리는 곳은?" />
+          </div>
+          <div>
+            <label>클리어 시 공개할 비밀 정답</label>
+            <input type="text" id="gmLocation" value="사랑해 어서 자 ❤️" placeholder="예: 글로리아 정문 앞" />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-whatsapp" id="btnShareGameWA" style="flex:1;">왓츠앱으로 게임 미션 링크 공유</button>
+          <button class="btn btn-primary" id="btnCopyGameLink">초대 문구+링크 복사</button>
+          <button class="btn" id="btnTestGameLink">미리 해보기</button>
+        </div>
+        <p class="helper-tip" style="margin-bottom:0;">
+          아이들이 왓츠앱 링크를 눌러 게임을 클리어하면 숨겨둔 비밀 정답이 화면에 공개됩니다!
+        </p>
+      </div>
+    `;
+  }
+
+  function bindMissionShareCard(container) {
+    const selGame = container.querySelector('#gmGame');
+    const inpEp = container.querySelector('#gmEp');
+    const inpLoc = container.querySelector('#gmLocation');
+    const rawPaste = container.querySelector('#gmRawPaste');
+
+    function parseGamePaste(raw) {
+      const txt = (raw || '').trim();
+      if (!txt) { if (typeof showToast === 'function') showToast('붙여넣은 텍스트가 없습니다.'); return; }
+      if (/계단|stairs/i.test(txt)) selGame.value = 'stairs';
+      else if (/포커|카드|poker/i.test(txt)) selGame.value = 'poker';
+      else if (/지뢰|mines/i.test(txt)) selGame.value = 'mines';
+
+      const qMatch = txt.match(/(?:질문|제목|에피소드|미션)\s*[:：]\s*(.+)/);
+      if (qMatch) inpEp.value = qMatch[1].replace(/\*\*/g, '').trim();
+      const aMatch = txt.match(/(?:정답|장소|비밀)\s*[:：]\s*(.+)/);
+      if (aMatch) inpLoc.value = aMatch[1].replace(/\*\*/g, '').trim();
+      if (typeof showToast === 'function') showToast('게임 미션 자동 채우기 완료! 이제 왓츠앱으로 공유하세요.');
+    }
+
+    window.appasAutoFillGameMission = function (txt) {
+      rawPaste.value = txt;
+      parseGamePaste(txt);
+    };
+
+    container.querySelector('#btnFillGameMission').addEventListener('click', () => parseGamePaste(rawPaste.value));
+    container.querySelector('#btnPasteGameMission').addEventListener('click', async () => {
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (!clip) { if (typeof showToast === 'function') showToast('클립보드가 비어 있습니다.'); return; }
+        rawPaste.value = clip;
+        parseGamePaste(clip);
+      } catch (e) {
+        if (typeof showToast === 'function') showToast('칸을 길게 눌러 붙여넣기 후 [자동 채우기]를 누르세요.');
+      }
+    });
+
+    function makeLinkAndMsg() {
+      const g = selGame.value;
+      const ep = inpEp.value.trim() || '오늘의 비밀 미션';
+      const loc = inpLoc.value.trim() || '글로리아 정문 앞';
+      const names = {
+        mines: '💣 지뢰찾기를 클리어하면',
+        stairs: '🏃‍♂️ 무한의 계단 50층을 돌파하면',
+        poker: '🃏 인디언 포커 실시간 대전에서 승리하면'
+      };
+      const q = new URLSearchParams({ g, ep, loc }).toString();
+      const url = `${getPlayBaseUrl()}?${q}`;
+      const msg = `[아빠스플랜 : 오늘은 게임 미션이다!]\n질문: ${ep}\n\n${names[g]} 정답이 공개된다!\n아래 링크를 눌러 바로 도전해라 👇\n${url}`;
+      return { url, msg };
+    }
+
+    container.querySelector('#btnShareGameWA').addEventListener('click', () => {
+      const { msg } = makeLinkAndMsg();
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    });
+    container.querySelector('#btnCopyGameLink').addEventListener('click', async () => {
+      const { msg } = makeLinkAndMsg();
+      try {
+        await navigator.clipboard.writeText(msg);
+        if (typeof showToast === 'function') showToast('게임 미션 링크를 복사했습니다!');
+      } catch (e) {}
+    });
+    container.querySelector('#btnTestGameLink').addEventListener('click', () => {
+      const { url } = makeLinkAndMsg();
+      window.open(url, '_blank');
+    });
+  }
+
   // Mount Game Lounge
   window.initAppasGames = function () {
     const lounge = document.getElementById('gamesLounge');
     if (!lounge) return;
+
+    if (window.APPAS_KIDS_MODE && (activeMission || initialRoomCode)) {
+      const g = (activeMission && activeMission.g) || (initialRoomCode ? 'poker' : 'mines');
+      const titles = { mines: '💣 지뢰찾기 미션', stairs: '🏃‍♂️ 무한의 계단 미션', poker: '🃏 인디언 포커 미션' };
+      lounge.innerHTML = `
+        <div class="card" style="margin-bottom:14px; border-color:var(--border-strong); background:linear-gradient(145deg, rgba(212,175,55,0.16), #101626);">
+          <div style="font-size:12px; font-weight:800; color:var(--gold-light); letter-spacing:0.08em;">◆ APPA'S PLAN · GAME MISSION ◆</div>
+          <div style="font-size:18px; font-weight:900; color:#fff; margin:4px 0;">${esc(activeMission.ep || titles[g])}</div>
+          <div style="font-size:13px; color:var(--muted);">${titles[g]}을 클리어하면 숨겨진 비밀 정답이 공개됩니다!</div>
+        </div>
+        <div class="card">
+          <div id="missionMount" class="game-subpanel active"></div>
+        </div>
+      `;
+      const mount = lounge.querySelector('#missionMount');
+      if (g === 'poker') initPoker(mount);
+      else if (g === 'stairs') initStairs(mount);
+      else initMinesweeper(mount);
+      return;
+    }
+
+    const shareCard = window.APPAS_KIDS_MODE ? '' : buildMissionShareCard();
     lounge.innerHTML = `
+      ${shareCard}
       <div class="card">
         <div class="section-title">
           <span>🎮 아빠스플랜 미니게임 라운지</span>
@@ -597,6 +872,7 @@
       </div>
     `;
 
+    if (!window.APPAS_KIDS_MODE) bindMissionShareCard(lounge);
     initPoker(lounge.querySelector('#game-poker'));
     initMinesweeper(lounge.querySelector('#game-mines'));
     initStairs(lounge.querySelector('#game-stairs'));
