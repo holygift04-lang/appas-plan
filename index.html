@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#080b14" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230b1020'/%3E%3Cpolygon points='50,16 84,50 50,84 16,50' fill='%23d4af37'/%3E%3C/svg%3E" />
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%230b1020'/%3E%3Cpolygon points='90,28 152,90 90,152 28,90' fill='%23d4af37'/%3E%3C/svg%3E" />
-<title>아빠스플랜 (APPA'S PLAN)</title>
+<title>아빠스플랜 v2 (APPA'S PLAN)</title>
 <style>
   :root {
     --bg: #080b14;
@@ -38,19 +38,12 @@
   }
 
   header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display: flex; align-items: center; justify-content: space-between;
     padding: calc(14px + env(safe-area-inset-top)) 20px 14px;
     border-bottom: 1px solid var(--border);
-    background: rgba(8, 11, 20, 0.9);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    gap: 12px;
-    flex-wrap: wrap;
+    background: rgba(8, 11, 20, 0.92);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 20; gap: 12px; flex-wrap: wrap;
   }
 
   .brand { display: flex; align-items: center; gap: 11px; }
@@ -59,8 +52,7 @@
     background: linear-gradient(135deg, #f4dc8c, #b48920);
     color: #0b0e17; display: grid; place-items: center;
     font-weight: 900; font-size: 18px;
-    box-shadow: 0 0 18px rgba(212, 175, 55, 0.35);
-    flex-shrink: 0;
+    box-shadow: 0 0 18px rgba(212, 175, 55, 0.35); flex-shrink: 0;
   }
   .brand h1 { margin: 0; font-size: 17px; letter-spacing: 0.06em; color: var(--gold-light); }
   .brand p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
@@ -76,19 +68,17 @@
   }
   .tab-btn.active {
     background: linear-gradient(135deg, rgba(212, 175, 55, 0.25), rgba(212, 175, 55, 0.1));
-    color: var(--gold-light);
-    box-shadow: inset 0 0 0 1px var(--border-strong);
+    color: var(--gold-light); box-shadow: inset 0 0 0 1px var(--border-strong);
   }
 
-  main { max-width: 1320px; margin: 0 auto; padding: 18px 16px 48px; }
+  main { max-width: 1340px; margin: 0 auto; padding: 18px 16px 48px; }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
 
   .studio-grid {
     display: grid;
     grid-template-columns: minmax(340px, 1.05fr) minmax(340px, 0.95fr);
-    gap: 20px;
-    align-items: start;
+    gap: 20px; align-items: start;
   }
   @media (max-width: 900px) {
     .studio-grid { grid-template-columns: 1fr; }
@@ -98,10 +88,8 @@
   }
 
   .card {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 18px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 18px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   }
   .card + .card { margin-top: 16px; }
@@ -109,8 +97,7 @@
   .section-title {
     display: flex; align-items: center; justify-content: space-between;
     margin: 0 0 14px; font-size: 14px; font-weight: 700;
-    letter-spacing: 0.03em; color: var(--gold-light);
-    gap: 8px; flex-wrap: wrap;
+    letter-spacing: 0.03em; color: var(--gold-light); gap: 8px; flex-wrap: wrap;
   }
 
   label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
@@ -121,22 +108,20 @@
     color: var(--text); border-radius: 10px; padding: 10px 12px;
     font-size: 15px; font-family: inherit; line-height: 1.5; outline: none;
   }
-  input[type="text"]:focus, textarea:focus { border-color: var(--gold); }
+  input[type="text"]:focus, textarea:focus, select:focus { border-color: var(--gold); }
   textarea { resize: vertical; }
 
   .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
-  @media (max-width: 600px) {
-    .row-2, .row-3 { grid-template-columns: 1fr; }
-  }
+  @media (max-width: 600px) { .row-2, .row-3 { grid-template-columns: 1fr; } }
   .field { margin-bottom: 12px; }
   .field:last-child { margin-bottom: 0; }
 
   .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .btn {
     border: 1px solid var(--border-strong); background: var(--panel-2);
-    color: var(--text); padding: 11px 15px; border-radius: 10px;
-    font-size: 13.5px; font-weight: 700; cursor: pointer;
+    color: var(--text); padding: 10px 14px; border-radius: 10px;
+    font-size: 13px; font-weight: 700; cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   }
   .btn-primary {
@@ -149,17 +134,24 @@
     color: #07190e; border-color: transparent;
   }
   .btn-danger { border-color: rgba(201, 59, 75, 0.5); color: #ff99a4; }
-  .btn-sm { padding: 7px 12px; font-size: 12px; border-radius: 8px; }
+  .btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 8px; }
 
-  .theme-pills { display: flex; gap: 6px; flex-wrap: wrap; }
-  .theme-pill {
-    padding: 6px 12px; border-radius: 999px;
-    border: 1px solid rgba(255,255,255,0.12);
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    padding: 7px 12px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.14);
     background: var(--panel-2); color: var(--muted);
     font-size: 12px; font-weight: 700; cursor: pointer;
   }
-  .theme-pill.active {
+  .pill.active {
     border-color: var(--gold); color: var(--gold-light); background: var(--gold-dim);
+  }
+
+  .visual-config {
+    margin-top: 12px; padding: 12px;
+    background: rgba(212, 175, 55, 0.06);
+    border: 1px dashed var(--border-strong);
+    border-radius: 10px;
   }
 
   .preview-wrap { position: sticky; top: 84px; }
@@ -184,7 +176,6 @@
   .hint-step { font-size: 11px; font-weight: 800; color: var(--gold-light); margin-bottom: 3px; }
   .helper-tip { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
 
-  /* Scoreboard */
   .players-grid {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     gap: 16px; margin-bottom: 20px;
@@ -245,11 +236,12 @@
     <div class="brand-emblem">◆</div>
     <div>
       <h1>아빠스플랜 · APPA'S PLAN</h1>
-      <p>하교 미션 카드 · 피스 점수판</p>
+      <p>비주얼 퍼즐 스튜디오 · YB & YN 피스 점수판</p>
     </div>
   </div>
   <nav class="tabs">
     <button class="tab-btn active" data-tab="studio">미션 카드</button>
+    <button class="tab-btn" data-tab="games">미니게임</button>
     <button class="tab-btn" data-tab="pieces">피스 점수판</button>
     <button class="tab-btn" data-tab="archive">보관함</button>
   </nav>
@@ -259,26 +251,61 @@
   <section id="tab-studio" class="tab-panel active">
     <div class="studio-grid">
       <div>
+        <!-- VISUAL PUZZLE ENGINE -->
         <div class="card">
           <div class="section-title">
-            <span>새 회차 자동 채우기 (복붙 1번)</span>
+            <span>1. 비주얼 퍼즐 보드 (카드 중앙 그래픽)</span>
+          </div>
+          <div class="pills" id="visualPills">
+            <button class="pill active" data-visual="geometry">◆ 도형 연산</button>
+            <button class="pill" data-visual="clock">🕒 24시 시계</button>
+            <button class="pill" data-visual="xor">▦ 타일 겹치기(XOR)</button>
+            <button class="pill" data-visual="image">🖼️ 이미지 첨부</button>
+            <button class="pill" data-visual="none">텍스트만</button>
+          </div>
+
+          <div class="visual-config" id="visualWordBox">
+            <label id="visualWordLabel">암호화할 영문 단어 입력 (예: GLORIA, CAFE, PARK)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="inVisualWord" value="GLORIA" placeholder="영문 단어 입력 (A~Z)" />
+              <button class="btn btn-primary btn-sm" id="btnGenVisual" style="white-space:nowrap;">즉석 생성</button>
+            </div>
+            <p class="helper-tip" id="visualHelp" style="margin:6px 0 0;">
+              영문 장소명을 입력하고 [즉석 생성]을 누르면 카드 그림·문제·3단계 힌트가 1초 만에 자동 완성됩니다!
+            </p>
+          </div>
+
+          <div class="visual-config" id="visualImageBox" style="display:none;">
+            <label>카드 중앙에 넣을 퍼즐 사진 / 지도 / 아이콘 이미지 선택</label>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="file" id="inCustomImage" accept="image/*" style="flex:1; font-size:13px;" />
+              <button class="btn btn-sm btn-danger" id="btnClearImage">이미지 제거</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SMART PASTE -->
+        <div class="card">
+          <div class="section-title">
+            <span>2. 제미나이 문제 자동 채우기 (복붙 1번)</span>
             <div style="display:flex; gap:6px;">
               <button class="btn btn-sm" id="btnPasteClipboard">클립보드 붙여넣기</button>
               <button class="btn btn-primary btn-sm" id="btnAutoFill">자동 채우기</button>
             </div>
           </div>
           <div class="field">
-            <textarea id="rawSmartPaste" rows="3" placeholder="제미나이가 만들어 준 새 회차 문제(정답·힌트 포함)를 통째로 붙여넣고 [자동 채우기]를 누르세요."></textarea>
+            <textarea id="rawSmartPaste" rows="2" placeholder="제미나이가 만들어 준 문제(정답·힌트 포함)를 붙여넣고 [자동 채우기]를 누르세요."></textarea>
           </div>
         </div>
 
+        <!-- EDITOR -->
         <div class="card">
           <div class="section-title">
-            <span>미션 카드 편집</span>
-            <div class="theme-pills" id="themePills">
-              <button class="theme-pill active" data-theme="gold">골드</button>
-              <button class="theme-pill" data-theme="crimson">데스매치</button>
-              <button class="theme-pill" data-theme="emerald">히든</button>
+            <span>3. 미션 카드 세부 편집</span>
+            <div class="pills" id="themePills">
+              <button class="pill active" data-theme="gold">골드</button>
+              <button class="pill" data-theme="crimson">데스매치</button>
+              <button class="pill" data-theme="emerald">히든</button>
             </div>
           </div>
 
@@ -290,12 +317,12 @@
 
           <div class="field">
             <label>미션 제목</label>
-            <input type="text" id="inTitle" value="오늘의 하교 미션" />
+            <input type="text" id="inTitle" value="도형 암호: 접선 장소를 찾아라" />
           </div>
 
           <div class="field">
             <label>문제 본문 (강조: **굵게**, 암호: `코드`)</label>
-            <textarea id="inBody" rows="11"></textarea>
+            <textarea id="inBody" rows="9"></textarea>
           </div>
 
           <div class="row-2 field">
@@ -309,11 +336,9 @@
             <button class="btn" id="btnCopyText">텍스트 복사</button>
             <button class="btn" id="btnSaveArchive">보관함 저장</button>
           </div>
-          <p class="helper-tip">
-            아이폰: <strong>왓츠앱으로 PNG 카드 공유</strong> → 공유 창에서 <strong>WhatsApp</strong> 선택 시 이미지로 바로 전송됩니다. Mac: PNG 이미지가 클립보드에 복사되어 왓츠앱에 <strong>⌘V</strong>로 바로 붙여넣을 수 있습니다.
-          </p>
         </div>
 
+        <!-- HINTS -->
         <div class="card">
           <div class="section-title">
             <span>아빠용 3단계 힌트 (원클릭 복사)</span>
@@ -322,14 +347,15 @@
         </div>
       </div>
 
+      <!-- LIVE PREVIEW -->
       <div class="preview-wrap">
         <div class="card">
           <div class="section-title">
-            <span>미션 카드 미리보기</span>
-            <span id="sizeBadge" style="font-size:12px; color:var(--muted);">1080 × 1440 px</span>
+            <span>실시간 비주얼 미션 카드</span>
+            <span id="sizeBadge" style="font-size:12px; color:var(--muted);">1080 × 1500 px</span>
           </div>
           <div class="canvas-frame">
-            <canvas id="cardCanvas" width="1080" height="1440"></canvas>
+            <canvas id="cardCanvas" width="1080" height="1500"></canvas>
           </div>
           <div class="btn-row" style="margin-top:12px;">
             <button class="btn btn-whatsapp" id="btnShareWhatsAppPngPreview" style="flex:1;">왓츠앱으로 PNG 카드 공유</button>
@@ -340,6 +366,12 @@
     </div>
   </section>
 
+  <!-- TAB 2: MINI GAMES -->
+  <section id="tab-games" class="tab-panel">
+    <div id="gamesLounge"></div>
+  </section>
+
+  <!-- TAB 3: PIECES -->
   <section id="tab-pieces" class="tab-panel">
     <div class="card" style="margin-bottom:18px;">
       <div class="section-title">
@@ -362,9 +394,7 @@
         <div><label>목표 달성 보상</label><input type="text" id="goalReward" value="저녁 메뉴 선택권 + 간식" /></div>
       </div>
     </div>
-
     <div class="players-grid" id="playersGrid"></div>
-
     <div class="card">
       <div class="section-title">
         <span>최근 피스 기록</span>
@@ -374,6 +404,7 @@
     </div>
   </section>
 
+  <!-- TAB 3: ARCHIVE -->
   <section id="tab-archive" class="tab-panel">
     <div class="card">
       <div class="section-title">
@@ -393,27 +424,79 @@ const STORAGE_KEY = 'appas_plan_studio_v1';
 const THEMES = {
   gold: {
     bgTop: '#0b1020', bgBottom: '#060811', accent: '#d4af37', accentLight: '#f6df8f',
-    accentSoft: 'rgba(212, 175, 55, 0.14)', panel: 'rgba(18, 25, 45, 0.88)',
+    accentSoft: 'rgba(212, 175, 55, 0.14)', panel: 'rgba(18, 25, 45, 0.9)',
     border: 'rgba(212, 175, 55, 0.45)', codeBg: 'rgba(212, 175, 55, 0.16)',
     codeText: '#ffe694', tag: "APPA'S PLAN · 아빠스플랜"
   },
   crimson: {
     bgTop: '#1d0b14', bgBottom: '#0b060a', accent: '#d94858', accentLight: '#ff9ca7',
-    accentSoft: 'rgba(217, 72, 88, 0.16)', panel: 'rgba(34, 15, 24, 0.88)',
+    accentSoft: 'rgba(217, 72, 88, 0.16)', panel: 'rgba(34, 15, 24, 0.9)',
     border: 'rgba(217, 72, 88, 0.5)', codeBg: 'rgba(217, 72, 88, 0.2)',
     codeText: '#ffb3bc', tag: "APPA'S PLAN · DEATH MATCH"
   },
   emerald: {
     bgTop: '#081b1a', bgBottom: '#050c0d', accent: '#2eb88a', accentLight: '#8cf0cd',
-    accentSoft: 'rgba(46, 184, 138, 0.15)', panel: 'rgba(12, 32, 31, 0.88)',
+    accentSoft: 'rgba(46, 184, 138, 0.15)', panel: 'rgba(12, 32, 31, 0.9)',
     border: 'rgba(46, 184, 138, 0.48)', codeBg: 'rgba(46, 184, 138, 0.18)',
     codeText: '#a5f7db', tag: "APPA'S PLAN · HIDDEN STAGE"
   }
 };
 
+// Verified 26-letter Geometry Cipher formulas (3=tri, 4=sq, 5=pent, 6=hex)
+const GEO_FORMULAS = {
+  A: [4,'-',3], B: [5,'-',3], C: [3], D: [4], E: [5],
+  F: [3,'+',3], G: [3,'+',4], H: [4,'+',4], I: [4,'+',5], J: [5,'+',5],
+  K: [5,'+',6], L: [3,'×',4], M: [3,'+',5,'+',5], N: [4,'+',5,'+',5], O: [3,'×',5],
+  P: [4,'×',4], Q: [5,'+',6,'+',6], R: [3,'×',6], S: [3,'×',5,'+',4], T: [4,'×',5],
+  U: [3,'×',5,'+',6], V: [4,'×',4,'+',6], W: [4,'×',5,'+',3], X: [4,'×',6], Y: [5,'×',5],
+  Z: [4,'×',5,'+',6]
+};
+
+// 5x5 Pixel font for XOR Tile Puzzle
+const PIXEL_FONT = {
+  A: ['01110','10001','11111','10001','10001'],
+  B: ['11110','10001','11110','10001','11110'],
+  C: ['01111','10000','10000','10000','01111'],
+  D: ['11110','10001','10001','10001','11110'],
+  E: ['11111','10000','11110','10000','11111'],
+  F: ['11111','10000','11110','10000','10000'],
+  G: ['01111','10000','10111','10001','01111'],
+  H: ['10001','10001','11111','10001','10001'],
+  I: ['11111','00100','00100','00100','11111'],
+  J: ['00111','00010','00010','10010','01100'],
+  K: ['10001','10010','11100','10010','10001'],
+  L: ['10000','10000','10000','10000','11111'],
+  M: ['10001','11011','10101','10001','10001'],
+  N: ['10001','11001','10101','10011','10001'],
+  O: ['01110','10001','10001','10001','01110'],
+  P: ['11110','10001','11110','10000','10000'],
+  R: ['11110','10001','11110','10010','10001'],
+  S: ['01111','10000','01110','00001','11110'],
+  T: ['11111','00100','00100','00100','00100'],
+  U: ['10001','10001','10001','10001','01110'],
+  V: ['10001','10001','10001','01010','00100'],
+  W: ['10001','10001','10101','11011','10001'],
+  X: ['10001','01010','00100','01010','10001'],
+  Y: ['10001','01010','00100','00100','00100'],
+  Z: ['11111','00010','00100','01000','11111'],
+  '0': ['01110','10011','10101','11001','01110'],
+  '1': ['00100','01100','00100','00100','01110'],
+  '2': ['01110','10001','00110','01000','11111'],
+  '3': ['11110','00001','01110','00001','11110'],
+  '4': ['10010','10010','11111','00010','00010'],
+  '5': ['11111','10000','11110','00001','11110'],
+  '6': ['01110','10000','11110','10001','01110'],
+  '7': ['11111','00001','00010','00100','00100'],
+  '8': ['01110','10001','01110','10001','01110'],
+  '9': ['01110','10001','01111','00001','01110']
+};
+
 let state = loadState();
 let currentTheme = 'gold';
+let currentVisual = 'geometry';
 let currentHints = [];
+let customImgObj = null;
+let xorSeed = 42;
 
 function loadState() {
   try {
@@ -465,6 +548,30 @@ function syncExternalEpisodes() {
   if (target) loadEpisodeIntoEditor(target);
 }
 
+function setVisualMode(mode) {
+  currentVisual = mode || 'none';
+  document.querySelectorAll('#visualPills .pill').forEach(p => p.classList.toggle('active', p.dataset.visual === currentVisual));
+  const wordBox = document.getElementById('visualWordBox');
+  const imgBox = document.getElementById('visualImageBox');
+  const label = document.getElementById('visualWordLabel');
+  const help = document.getElementById('visualHelp');
+
+  wordBox.style.display = (currentVisual === 'geometry' || currentVisual === 'clock' || currentVisual === 'xor') ? 'block' : 'none';
+  imgBox.style.display = (currentVisual === 'image') ? 'block' : 'none';
+
+  if (currentVisual === 'geometry') {
+    label.textContent = '도형 암호화할 영문 장소명 (최대 10글자, 예: GLORIA, CAFE)';
+    help.textContent = '도형의 변의 개수(▲=3, ■=4, ⬟=5, ⬢=6)로 알파벳을 자동 암호화해 그려줍니다.';
+  } else if (currentVisual === 'clock') {
+    label.textContent = '24시 시계로 만들 영문 장소명 (최대 8글자, 예: GLORIA, PARK)';
+    help.textContent = '낮(☀️ 1~12시)과 밤(🌙 13~24시) 아날로그 시계로 영문 장소명을 자동 변환합니다.';
+  } else if (currentVisual === 'xor') {
+    label.textContent = '5×5 타일 겹치기(XOR)로 숨길 알파벳 또는 숫자 1글자 (예: G, A, 7)';
+    help.textContent = '두 타일 보드를 겹쳐 서로 다른 색만 남기면 입력한 글자가 나타납니다.';
+  }
+  renderCard();
+}
+
 function loadEpisodeIntoEditor(item) {
   document.getElementById('inEpisode').value = item.episode || 'EP.01';
   document.getElementById('inTitle').value = item.title || '오늘의 하교 미션';
@@ -473,12 +580,97 @@ function loadEpisodeIntoEditor(item) {
   document.getElementById('inBody').value = item.body || '';
   document.getElementById('inSecretAnswer').value = item.secretAnswer || '';
   document.getElementById('inFooter').value = item.footer || '힌트 요청 시 -1 피스 · 준비되면 출발!';
+  if (item.visualWord) document.getElementById('inVisualWord').value = item.visualWord;
   currentTheme = item.theme || 'gold';
   currentHints = Array.isArray(item.hints) ? item.hints : [];
-  document.querySelectorAll('.theme-pill').forEach(p => p.classList.toggle('active', p.dataset.theme === currentTheme));
+  document.querySelectorAll('#themePills .pill').forEach(p => p.classList.toggle('active', p.dataset.theme === currentTheme));
+  setVisualMode(item.visualType || 'none');
   renderHints();
   renderCard();
 }
+
+// Instant Visual Puzzle Generator!
+document.getElementById('btnGenVisual').addEventListener('click', () => {
+  const raw = (document.getElementById('inVisualWord').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!raw) { showToast('영문 단어(A~Z)를 입력해 주세요.'); return; }
+
+  if (currentVisual === 'geometry') {
+    const word = raw.replace(/[^A-Z]/g, '').slice(0, 10);
+    if (!word) { showToast('알파벳(A~Z)만 입력해 주세요.'); return; }
+    document.getElementById('inVisualWord').value = word;
+    document.getElementById('inTitle').value = '도형 암호: 접선 장소를 찾아라';
+    document.getElementById('inBody').value =
+`**미션 안내**
+아래 도형 보드의 힌트 2개를 보고 숨은 규칙을 찾아내세요.
+도형 수식을 계산하면 오늘 아빠가 기다리는 장소(${word.length}글자)가 나옵니다!`;
+    document.getElementById('inSecretAnswer').value = `${word} (도형 변의 개수 암호)`;
+    currentHints = [
+      '도형 힌트: 삼각형 2개를 더했더니 6번째 알파벳 F가 됐어! 도형의 꼭짓점(변) 개수를 세어 봐.',
+      '공식 힌트: 삼각형=3, 사각형=4, 오각형=5, 육각형=6이야. 각 식을 계산해 알파벳 순서(A=1~Z=26)로 바꿔 봐!',
+      `결정적 힌트: 첫 두 글자는 [${word.slice(0, 2)}]야! 나머지 도형 식도 똑같이 계산하면 완성돼.`
+    ];
+    renderHints(); renderCard();
+    showToast(`'${word}' 도형 비주얼 퍼즐 생성 완료!`);
+  } else if (currentVisual === 'clock') {
+    const word = raw.replace(/[^A-Z]/g, '').slice(0, 8);
+    if (!word) { showToast('알파벳(A~Z)만 입력해 주세요.'); return; }
+    document.getElementById('inVisualWord').value = word;
+    document.getElementById('inTitle').value = '24시간 시계 암호';
+    document.getElementById('inBody').value =
+`**미션 안내**
+아래 아날로그 시계 ${word.length}개가 가리키는 시간에 오늘의 장소가 숨겨져 있습니다.
+• 힌트 예시: ☀️ 3:00 = C / 🌙 3:00 = O
+
+시계를 순서대로 해독해 아빠가 기다리는 곳으로 오세요!`;
+    document.getElementById('inSecretAnswer').value = `${word} (24시간 시계 암호)`;
+    currentHints = [
+      '1단계 힌트: 낮(☀️) 3시는 3번째 알파벳 C, 밤(🌙) 3시는 15번째 알파벳 O야. 오후 3시는 24시간제로 몇 시일까?',
+      '2단계 힌트: ☀️(오전)는 시침 숫자 그대로(1~12), 🌙(오후)는 시침 숫자에 12를 더해(13~24) 알파벳 순서로 바꾸면 돼!',
+      `3단계 힌트: 첫 두 글자는 [${word.slice(0, 2)}]야! 나머지 시계도 24시간제로 읽어 봐.`
+    ];
+    renderHints(); renderCard();
+    showToast(`'${word}' 시계 비주얼 퍼즐 생성 완료!`);
+  } else if (currentVisual === 'xor') {
+    const ch = raw[0];
+    if (!PIXEL_FONT[ch]) { showToast('지원하는 알파벳(A~Z) 또는 숫자(0~9) 1글자를 입력하세요.'); return; }
+    document.getElementById('inVisualWord').value = ch;
+    xorSeed = Math.floor(Math.random() * 10000);
+    document.getElementById('inTitle').value = '히든 스테이지: 겹침의 비밀';
+    document.getElementById('inBody').value =
+`**미션 안내**
+아래 **BOARD A**와 **BOARD B** 두 장을 머릿속으로 정확히 겹쳐 보세요.
+• 같은 색끼리 만나면 → **사라집니다 (어둡게)**
+• 서로 다른 색끼리 만나면 → **빛납니다 (골드)**
+
+빛나는 칸들이 만들어내는 알파벳(또는 숫자) 1글자는 무엇일까요?`;
+    document.getElementById('inSecretAnswer').value = `${ch} (5×5 타일 XOR)`;
+    currentHints = [
+      '1단계 힌트: 두 보드의 같은 위치 칸을 비교해 봐. 한쪽만 골드이고 다른 쪽은 비어 있을 때만 빛나!',
+      '2단계 힌트: 맨 윗줄 5칸부터 하나씩 겹쳐서 종이에 그려 보면 모양이 확 드러나.',
+      `3단계 힌트: 완성된 글자는 알파벳/숫자 1글자야! 힌트를 더 원하면 아빠에게 말해 봐.`
+    ];
+    renderHints(); renderCard();
+    showToast(`'${ch}' XOR 타일 퍼즐 생성 완료!`);
+  }
+});
+
+// Custom image upload
+document.getElementById('inCustomImage').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => { customImgObj = img; renderCard(); showToast('퍼즐 이미지를 카드에 삽입했습니다!'); };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+document.getElementById('btnClearImage').addEventListener('click', () => {
+  customImgObj = null;
+  document.getElementById('inCustomImage').value = '';
+  renderCard();
+});
 
 function renderHints() {
   const box = document.getElementById('hintBox');
@@ -507,6 +699,7 @@ function renderHints() {
   });
 }
 
+// Tabs & Pills
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -516,95 +709,327 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
   });
 });
 
-function parseAndFillFromText(raw) {
-  const text = (raw || '').trim();
-  if (!text) {
-    showToast('붙여넣은 문제 텍스트가 없습니다.');
-    return;
-  }
-  const lines = text.split('\n').map(l => l.replace(/^>\s?/, '').trimEnd());
-
-  const epMatch = text.match(/EP\.?\s*(\d+)/i) || text.match(/(\d+)\s*회차/);
-  if (epMatch) {
-    const num = String(epMatch[1]).padStart(2, '0');
-    document.getElementById('inEpisode').value = `EP.${num}`;
-  }
-
-  const timeMatch = text.match(/(\d+\s*분)/);
-  if (timeMatch) document.getElementById('inTime').value = timeMatch[1].replace(/\s+/, '');
-
-  const titleLine = lines.find(l => /^제목\s*[:：]/.test(l)) || lines.find(l => /\[.*EP\.?\s*\d+.*\]\s*.+/.test(l));
-  if (titleLine) {
-    let t = titleLine.replace(/^제목\s*[:：]\s*/, '').replace(/^.*\[[^\]]+\]\s*/, '').replace(/\*\*/g, '').trim();
-    if (t) document.getElementById('inTitle').value = t;
-  }
-
-  if (/데스매치|긴급|야간/.test(text)) currentTheme = 'crimson';
-  else if (/히든|보너스|스페셜/.test(text)) currentTheme = 'emerald';
-  else currentTheme = 'gold';
-  document.querySelectorAll('.theme-pill').forEach(p => p.classList.toggle('active', p.dataset.theme === currentTheme));
-
-  const hints = [];
-  let secretAnswer = '';
-  const bodyLines = [];
-  let inMetaFooter = false;
-
-  for (const rawLine of lines) {
-    const clean = rawLine.trim();
-    if (/^(\*\*)?(정답|아빠용\s*정답)\s*[:：]/.test(clean)) {
-      secretAnswer = clean.replace(/^(\*\*)?(정답|아빠용\s*정답)\s*[:：]\s*(\*\*)?/, '').trim();
-      inMetaFooter = true;
-      continue;
-    }
-    const hintM = clean.match(/^[-•*]?\s*(\*\*)?([1-3]단계\s*힌트|힌트\s*[1-3])[^:：]*[:：]\s*(\*\*)?(.*)/);
-    if (hintM) {
-      hints.push(hintM[4].replace(/^["']|["']$/g, '').trim());
-      inMetaFooter = true;
-      continue;
-    }
-    if (/^(부모님용|아빠용)\s*(해설|정답|힌트)/.test(clean)) {
-      inMetaFooter = true;
-      continue;
-    }
-    if (inMetaFooter) continue;
-    if (/^\[.*(아빠스플랜|DEVIL|EP\.?\s*\d+)/i.test(clean) || /^제목\s*[:：]/.test(clean) || /^제한\s*시간\s*[:：]/.test(clean)) continue;
-    bodyLines.push(rawLine.replace(/^\s*-\s+/, '• '));
-  }
-
-  if (secretAnswer) document.getElementById('inSecretAnswer').value = secretAnswer;
-  if (hints.length) { currentHints = hints; renderHints(); }
-  if (bodyLines.join('\n').trim()) document.getElementById('inBody').value = bodyLines.join('\n').trim();
-
-  renderCard();
-  showToast('새 회차 카드와 힌트를 자동으로 채웠습니다!');
-}
-
-document.getElementById('btnAutoFill').addEventListener('click', () => {
-  parseAndFillFromText(document.getElementById('rawSmartPaste').value);
+document.querySelectorAll('#visualPills .pill').forEach(p => {
+  p.addEventListener('click', () => setVisualMode(p.dataset.visual));
 });
 
-document.getElementById('btnPasteClipboard').addEventListener('click', async () => {
-  try {
-    const clip = await navigator.clipboard.readText();
-    if (!clip) { showToast('클립보드가 비어 있습니다.'); return; }
-    document.getElementById('rawSmartPaste').value = clip;
-    parseAndFillFromText(clip);
-  } catch (e) {
-    showToast('칸을 길게 눌러 붙여넣기 후 [자동 채우기]를 누르세요.');
-  }
-});
-
-document.querySelectorAll('.theme-pill').forEach(pill => {
+document.querySelectorAll('#themePills .pill').forEach(pill => {
   pill.addEventListener('click', () => {
-    document.querySelectorAll('.theme-pill').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('#themePills .pill').forEach(p => p.classList.remove('active'));
     pill.classList.add('active');
     currentTheme = pill.dataset.theme;
     renderCard();
   });
 });
 
+// Smart Paste
+function parseAndFillFromText(raw) {
+  const text = (raw || '').trim();
+  if (!text) { showToast('붙여넣은 문제 텍스트가 없습니다.'); return; }
+  const lines = text.split('\n').map(l => l.replace(/^>\s?/, '').trimEnd());
+
+  const epMatch = text.match(/EP\.?\s*(\d+)/i) || text.match(/(\d+)\s*회차/);
+  if (epMatch) document.getElementById('inEpisode').value = `EP.${String(epMatch[1]).padStart(2, '0')}`;
+  const timeMatch = text.match(/(\d+\s*분)/);
+  if (timeMatch) document.getElementById('inTime').value = timeMatch[1].replace(/\s+/, '');
+
+  const titleLine = lines.find(l => /^제목\s*[:：]/.test(l)) || lines.find(l => /\[.*EP\.?\s*\d+.*\]\s*.+/.test(l));
+  if (titleLine) {
+    const t = titleLine.replace(/^제목\s*[:：]\s*/, '').replace(/^.*\[[^\]]+\]\s*/, '').replace(/\*\*/g, '').trim();
+    if (t) document.getElementById('inTitle').value = t;
+  }
+
+  if (/데스매치|긴급|야간/.test(text)) currentTheme = 'crimson';
+  else if (/히든|보너스|스페셜/.test(text)) currentTheme = 'emerald';
+  else currentTheme = 'gold';
+  document.querySelectorAll('#themePills .pill').forEach(p => p.classList.toggle('active', p.dataset.theme === currentTheme));
+
+  const hints = [];
+  let secretAnswer = '';
+  const bodyLines = [];
+  let inMeta = false;
+  for (const rl of lines) {
+    const clean = rl.trim();
+    if (/^(\*\*)?(정답|아빠용\s*정답)\s*[:：]/.test(clean)) {
+      secretAnswer = clean.replace(/^(\*\*)?(정답|아빠용\s*정답)\s*[:：]\s*(\*\*)?/, '').trim();
+      inMeta = true; continue;
+    }
+    const hm = clean.match(/^[-•*]?\s*(\*\*)?([1-3]단계\s*힌트|힌트\s*[1-3])[^:：]*[:：]\s*(\*\*)?(.*)/);
+    if (hm) { hints.push(hm[4].replace(/^["']|["']$/g, '').trim()); inMeta = true; continue; }
+    if (/^(부모님용|아빠용)\s*(해설|정답|힌트)/.test(clean)) { inMeta = true; continue; }
+    if (inMeta) continue;
+    if (/^\[.*(아빠스플랜|DEVIL|EP\.?\s*\d+)/i.test(clean) || /^제목\s*[:：]/.test(clean) || /^제한\s*시간\s*[:：]/.test(clean)) continue;
+    bodyLines.push(rl.replace(/^\s*-\s+/, '• '));
+  }
+  if (secretAnswer) document.getElementById('inSecretAnswer').value = secretAnswer;
+  if (hints.length) { currentHints = hints; renderHints(); }
+  if (bodyLines.join('\n').trim()) document.getElementById('inBody').value = bodyLines.join('\n').trim();
+  renderCard();
+  showToast('새 회차 카드와 힌트를 자동으로 채웠습니다!');
+}
+
+document.getElementById('btnAutoFill').addEventListener('click', () => parseAndFillFromText(document.getElementById('rawSmartPaste').value));
+document.getElementById('btnPasteClipboard').addEventListener('click', async () => {
+  try {
+    const clip = await navigator.clipboard.readText();
+    if (!clip) { showToast('클립보드가 비어 있습니다.'); return; }
+    document.getElementById('rawSmartPaste').value = clip;
+    parseAndFillFromText(clip);
+  } catch (e) { showToast('칸을 길게 눌러 붙여넣기 후 [자동 채우기]를 누르세요.'); }
+});
+
+// ================= CANVAS VISUAL RENDERING ENGINE =================
 const canvas = document.getElementById('cardCanvas');
 const ctx = canvas.getContext('2d');
+const FF = "'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif";
+
+function drawRoundedRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawPolygon(cx, cy, radius, sides, fill, stroke) {
+  ctx.save();
+  ctx.beginPath();
+  const offset = sides === 4 ? Math.PI / 4 : -Math.PI / 2;
+  for (let i = 0; i < sides; i++) {
+    const a = offset + (i * 2 * Math.PI) / sides;
+    const x = cx + radius * Math.cos(a);
+    const y = cy + radius * Math.sin(a);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = stroke; ctx.stroke();
+  ctx.restore();
+}
+
+const SHAPE_STYLE = {
+  3: { fill: 'rgba(244, 210, 92, 0.28)', stroke: '#f4d25c' }, // Gold Triangle
+  4: { fill: 'rgba(86, 204, 242, 0.26)', stroke: '#56ccf2' }, // Cyan Square
+  5: { fill: 'rgba(69, 217, 165, 0.26)', stroke: '#45d9a5' }, // Emerald Pentagon
+  6: { fill: 'rgba(242, 102, 128, 0.26)', stroke: '#f26680' } // Crimson Hexagon
+};
+
+function drawFormulaTokens(tokens, cx, cy, radius) {
+  const step = radius * 2.15;
+  const totalW = (tokens.length - 1) * step;
+  let x = cx - totalW / 2;
+  tokens.forEach(tok => {
+    if (typeof tok === 'number') {
+      const st = SHAPE_STYLE[tok] || SHAPE_STYLE[3];
+      drawPolygon(x, cy, radius, tok, st.fill, st.stroke);
+    } else {
+      ctx.save();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f3f1ea';
+      ctx.font = `900 ${Math.round(radius * 1.45)}px ${FF}`;
+      ctx.fillText(tok, x, cy + 2);
+      ctx.restore();
+    }
+    x += step;
+  });
+}
+
+function measureVisualBlockHeight(W) {
+  if (currentVisual === 'none') return 0;
+  if (currentVisual === 'image') {
+    if (!customImgObj) return 0;
+    const maxW = W - 176;
+    const ratio = customImgObj.height / customImgObj.width;
+    return Math.min(540, Math.max(220, Math.round(maxW * ratio))) + 44;
+  }
+  if (currentVisual === 'geometry') {
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'GLORIA';
+    const rows = Math.ceil(word.length / 2);
+    return 145 + rows * 92 + 30;
+  }
+  if (currentVisual === 'clock') {
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8) || 'GLORIA';
+    const cols = word.length <= 4 ? word.length : Math.ceil(word.length / 2);
+    const rows = Math.ceil(word.length / cols);
+    return 60 + rows * 215 + 24;
+  }
+  if (currentVisual === 'xor') return 410;
+  return 0;
+}
+
+function drawVisualBlock(T, padX, topY, blockW, blockH) {
+  if (currentVisual === 'none' || blockH <= 0) return;
+  drawRoundedRect(padX, topY, blockW, blockH, 20);
+  ctx.fillStyle = 'rgba(10, 15, 29, 0.94)'; ctx.fill();
+  ctx.strokeStyle = T.border; ctx.lineWidth = 2; ctx.stroke();
+
+  if (currentVisual === 'image' && customImgObj) {
+    const innerW = blockW - 44, innerH = blockH - 44;
+    const scale = Math.min(innerW / customImgObj.width, innerH / customImgObj.height);
+    const dw = customImgObj.width * scale, dh = customImgObj.height * scale;
+    const dx = padX + (blockW - dw) / 2, dy = topY + (blockH - dh) / 2;
+    ctx.save();
+    drawRoundedRect(dx, dy, dw, dh, 12); ctx.clip();
+    ctx.drawImage(customImgObj, dx, dy, dw, dh);
+    ctx.restore();
+    return;
+  }
+
+  if (currentVisual === 'geometry') {
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'GLORIA';
+    // Top Clue Bar: ▲ + ▲ = F   |   ■ × ⬟ = T
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `800 22px ${FF}`;
+    ctx.fillText('CLUE · 두 식의 규칙을 찾으세요', padX + blockW / 2, topY + 38);
+
+    const clueY = topY + 86;
+    drawRoundedRect(padX + 34, clueY - 32, blockW / 2 - 48, 64, 12);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
+    drawFormulaTokens([3, '+', 3, '=', 'F'], padX + 34 + (blockW / 2 - 48) / 2, clueY, 18);
+
+    drawRoundedRect(padX + blockW / 2 + 14, clueY - 32, blockW / 2 - 48, 64, 12);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
+    drawFormulaTokens([4, '×', 5, '=', 'T'], padX + blockW / 2 + 14 + (blockW / 2 - 48) / 2, clueY, 18);
+
+    // Code cards (2 columns)
+    const startY = topY + 148;
+    const colW = (blockW - 92) / 2;
+    Array.from(word).forEach((ch, idx) => {
+      const col = idx % 2, row = Math.floor(idx / 2);
+      const bx = padX + 34 + col * (colW + 24);
+      const by = startY + row * 92;
+      drawRoundedRect(bx, by, colW, 76, 14);
+      ctx.fillStyle = 'rgba(212, 175, 55, 0.08)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5; ctx.stroke();
+
+      // Index badge
+      ctx.textAlign = 'left'; ctx.fillStyle = T.accentLight;
+      ctx.font = `900 24px 'SF Mono', Menlo, monospace`;
+      ctx.fillText(`#${idx + 1}`, bx + 18, by + 46);
+
+      const formula = GEO_FORMULAS[ch] || [3];
+      const rad = formula.length >= 5 ? 16 : 20;
+      drawFormulaTokens(formula, bx + colW / 2 + 20, by + 38, rad);
+    });
+    return;
+  }
+
+  if (currentVisual === 'clock') {
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8) || 'GLORIA';
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `800 22px ${FF}`;
+    ctx.fillText('24H CLOCK CIPHER · 순서대로 해독하세요', padX + blockW / 2, topY + 38);
+
+    const cols = word.length <= 4 ? word.length : Math.ceil(word.length / 2);
+    const cellW = (blockW - 60) / cols;
+    Array.from(word).forEach((ch, idx) => {
+      const val = ch.charCodeAt(0) - 64; // 1~26
+      let badge = '☀️ AM', hour = val, ringColor = '#f4d25c';
+      if (val > 24) { badge = '★ +24'; hour = val - 24; ringColor = '#c084fc'; }
+      else if (val > 12) { badge = '🌙 PM'; hour = val - 12; ringColor = '#56ccf2'; }
+
+      const col = idx % cols, row = Math.floor(idx / cols);
+      const cx = padX + 30 + col * cellW + cellW / 2;
+      const cy = topY + 136 + row * 215;
+      const r = 64;
+
+      // Clock face
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#0e1528'; ctx.fill();
+      ctx.lineWidth = 4; ctx.strokeStyle = ringColor; ctx.stroke();
+
+      // 12 ticks
+      for (let t = 0; t < 12; t++) {
+        const a = (t * Math.PI) / 6 - Math.PI / 2;
+        const inner = t % 3 === 0 ? r - 13 : r - 8;
+        ctx.beginPath();
+        ctx.moveTo(cx + inner * Math.cos(a), cy + inner * Math.sin(a));
+        ctx.lineTo(cx + (r - 4) * Math.cos(a), cy + (r - 4) * Math.sin(a));
+        ctx.strokeStyle = t % 3 === 0 ? '#ffffff' : 'rgba(255,255,255,0.4)';
+        ctx.lineWidth = t % 3 === 0 ? 3 : 1.5; ctx.stroke();
+      }
+
+      // Minute hand (12 o'clock)
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - r + 16);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
+
+      // Hour hand
+      const ha = ((hour % 12) * Math.PI) / 6 - Math.PI / 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + (r - 24) * Math.cos(ha), cy + (r - 24) * Math.sin(ha));
+      ctx.strokeStyle = ringColor; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.stroke();
+
+      ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+
+      // Label underneath
+      ctx.textAlign = 'center'; ctx.fillStyle = ringColor;
+      ctx.font = `800 22px ${FF}`;
+      ctx.fillText(`#${idx + 1}  ${badge}`, cx, cy + r + 32);
+      ctx.restore();
+    });
+    return;
+  }
+
+  if (currentVisual === 'xor') {
+    const ch = ((document.getElementById('inVisualWord').value || 'G').toUpperCase().replace(/[^A-Z0-9]/g, '')[0]) || 'G';
+    const target = PIXEL_FONT[ch] || PIXEL_FONT.G;
+
+    // Deterministic pseudo-random Board A so preview doesn't flicker on typing
+    let s = xorSeed + ch.charCodeAt(0) * 131;
+    const rand = () => { s = (s * 1664525 + 1013904223) % 4294967296; return (s >>> 0) / 4294967296; };
+
+    const boardA = [], boardB = [];
+    for (let r = 0; r < 5; r++) {
+      boardA[r] = []; boardB[r] = [];
+      for (let c = 0; c < 5; c++) {
+        const a = rand() > 0.5 ? 1 : 0;
+        const t = target[r][c] === '1' ? 1 : 0;
+        boardA[r][c] = a;
+        boardB[r][c] = a ^ t; // A XOR B === target!
+      }
+    }
+
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `800 22px ${FF}`;
+    ctx.fillText('5×5 XOR OVERLAY · 서로 다른 칸만 남기세요', padX + blockW / 2, topY + 38);
+
+    const drawGrid = (grid, gx, gy, label) => {
+      const cell = 54, gap = 6;
+      const total = cell * 5 + gap * 4;
+      ctx.textAlign = 'center'; ctx.fillStyle = '#ece9df';
+      ctx.font = `800 22px 'SF Mono', Menlo, monospace`;
+      ctx.fillText(label, gx + total / 2, gy - 14);
+      for (let r = 0; r < 5; r++) {
+        for (let c = 0; c < 5; c++) {
+          const x = gx + c * (cell + gap), y = gy + r * (cell + gap);
+          drawRoundedRect(x, y, cell, cell, 8);
+          if (grid[r][c]) {
+            ctx.fillStyle = T.accent; ctx.fill();
+          } else {
+            ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1.5; ctx.stroke();
+          }
+        }
+      }
+    };
+
+    const gridW = 54 * 5 + 6 * 4; // 294
+    const leftX = padX + (blockW / 2 - gridW) / 2 - 12;
+    const rightX = padX + blockW / 2 + (blockW / 2 - gridW) / 2 + 12;
+    const gy = topY + 86;
+    drawGrid(boardA, leftX, gy, 'BOARD A');
+    drawGrid(boardB, rightX, gy, 'BOARD B');
+
+    // Center XOR symbol
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `900 44px ${FF}`;
+    ctx.fillText('⊕', padX + blockW / 2, gy + gridW / 2 + 14);
+  }
+}
 
 function tokenizeInline(line) {
   const tokens = [];
@@ -622,10 +1047,9 @@ function tokenizeInline(line) {
 }
 
 function measureToken(tok, baseSize) {
-  const ff = "'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif";
-  if (tok.type === 'bold') { ctx.font = `800 ${baseSize}px ${ff}`; return ctx.measureText(tok.text).width; }
+  if (tok.type === 'bold') { ctx.font = `800 ${baseSize}px ${FF}`; return ctx.measureText(tok.text).width; }
   if (tok.type === 'code') { ctx.font = `800 ${baseSize}px 'SF Mono', Menlo, monospace`; return ctx.measureText(tok.text).width + 22; }
-  ctx.font = `500 ${baseSize}px ${ff}`;
+  ctx.font = `500 ${baseSize}px ${FF}`;
   return ctx.measureText(tok.text).width;
 }
 
@@ -657,16 +1081,6 @@ function wrapTokens(tokens, maxWidth, baseSize) {
   return lines.length ? lines : [[{ type: 'text', text: '' }]];
 }
 
-function drawRoundedRect(x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
 function renderCard() {
   const T = THEMES[currentTheme];
   const ep = document.getElementById('inEpisode').value.trim() || 'EP.01';
@@ -676,20 +1090,22 @@ function renderCard() {
   const body = document.getElementById('inBody').value;
   const footer = document.getElementById('inFooter').value.trim() || '';
 
-  const W = 1080, padX = 88, contentW = W - padX * 2 - 72, baseSize = 31, lineH = 50;
+  const W = 1080, padX = 76, contentW = W - padX * 2 - 68, baseSize = 29, lineH = 47;
   const layoutBlocks = [];
   for (const rl of body.split('\n')) {
     const trimmed = rl.trim();
-    if (!trimmed) { layoutBlocks.push({ kind: 'spacer', height: 22 }); continue; }
-    if (/^`[^`]+`$/.test(trimmed)) { layoutBlocks.push({ kind: 'codebox', text: trimmed.slice(1, -1), height: 96 }); continue; }
-    if (/^\*\*STEP\s*\d+/i.test(trimmed)) { layoutBlocks.push({ kind: 'heading', text: trimmed.replace(/\*\*/g, ''), height: 64 }); continue; }
+    if (!trimmed) { layoutBlocks.push({ kind: 'spacer', height: 18 }); continue; }
+    if (/^`[^`]+`$/.test(trimmed)) { layoutBlocks.push({ kind: 'codebox', text: trimmed.slice(1, -1), height: 90 }); continue; }
+    if (/^\*\*(STEP\s*\d+|미션\s*안내)/i.test(trimmed)) { layoutBlocks.push({ kind: 'heading', text: trimmed.replace(/\*\*/g, ''), height: 58 }); continue; }
     const wrapped = wrapTokens(tokenizeInline(trimmed), contentW, baseSize);
-    layoutBlocks.push({ kind: 'para', lines: wrapped, height: wrapped.length * lineH + 8 });
+    layoutBlocks.push({ kind: 'para', lines: wrapped, height: wrapped.length * lineH + 6 });
   }
 
+  const visualH = measureVisualBlockHeight(W);
+  const visualGap = visualH > 0 ? 28 : 0;
   const bodyTotalH = layoutBlocks.reduce((acc, b) => acc + b.height, 0);
-  const headerH = 385, footerH = 165, boxPadY = 56;
-  const H = Math.max(1380, headerH + bodyTotalH + boxPadY * 2 + footerH);
+  const headerH = 368, footerH = 155, boxPadY = 46;
+  const H = Math.max(1380, headerH + visualH + visualGap + bodyTotalH + boxPadY * 2 + footerH);
   canvas.width = W; canvas.height = H;
   document.getElementById('sizeBadge').textContent = `${W} × ${H} px`;
 
@@ -705,97 +1121,104 @@ function renderCard() {
   }
   ctx.restore();
 
-  drawRoundedRect(38, 38, W - 76, H - 76, 26);
+  drawRoundedRect(34, 34, W - 68, H - 68, 26);
   ctx.strokeStyle = T.border; ctx.lineWidth = 2.5; ctx.stroke();
-  drawRoundedRect(50, 50, W - 100, H - 100, 20);
+  drawRoundedRect(46, 46, W - 92, H - 92, 20);
   ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke();
 
   ctx.fillStyle = T.accent;
-  [[68, 68], [W - 68, 68], [68, H - 68], [W - 68, H - 68]].forEach(([cx, cy]) => {
+  [[64, 64], [W - 64, 64], [64, H - 64], [W - 64, H - 64]].forEach(([cx, cy]) => {
     ctx.beginPath(); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx + 8, cy);
     ctx.lineTo(cx, cy + 8); ctx.lineTo(cx - 8, cy); ctx.closePath(); ctx.fill();
   });
 
-  const ff = "'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = 'center';
-  ctx.fillStyle = T.accent; ctx.font = `800 22px ${ff}`;
-  ctx.fillText(`◆  ${T.tag}  ·  ${ep}  ◆`, W / 2, 128);
+  ctx.fillStyle = T.accent; ctx.font = `800 22px ${FF}`;
+  ctx.fillText(`◆  ${T.tag}  ·  ${ep}  ◆`, W / 2, 122);
 
-  ctx.fillStyle = '#ffffff'; ctx.font = `900 58px ${ff}`;
-  ctx.fillText(title, W / 2, 212);
+  ctx.fillStyle = '#ffffff'; ctx.font = `900 50px ${FF}`;
+  ctx.fillText(title, W / 2, 198);
 
   const metaText = reward ? `제한 시간 ${time}   |   ${reward}` : `제한 시간 ${time}`;
-  ctx.font = `700 24px ${ff}`;
-  const pillW = Math.min(W - 180, ctx.measureText(metaText).width + 64);
-  drawRoundedRect((W - pillW) / 2, 252, pillW, 54, 27);
+  ctx.font = `700 23px ${FF}`;
+  const pillW = Math.min(W - 160, ctx.measureText(metaText).width + 60);
+  drawRoundedRect((W - pillW) / 2, 236, pillW, 50, 25);
   ctx.fillStyle = T.accentSoft; ctx.fill();
   ctx.strokeStyle = T.border; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = T.accentLight; ctx.fillText(metaText, W / 2, 287);
+  ctx.fillStyle = T.accentLight; ctx.fillText(metaText, W / 2, 269);
 
   const divGrad = ctx.createLinearGradient(padX, 0, W - padX, 0);
   divGrad.addColorStop(0, 'transparent'); divGrad.addColorStop(0.5, T.accent); divGrad.addColorStop(1, 'transparent');
   ctx.strokeStyle = divGrad; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(padX, 342); ctx.lineTo(W - padX, 342); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(padX, 322); ctx.lineTo(W - padX, 322); ctx.stroke();
 
-  const panelTop = headerH - 12, panelH = bodyTotalH + boxPadY * 2;
+  // Visual Puzzle Board!
+  if (visualH > 0) {
+    drawVisualBlock(T, padX, headerH - 12, W - padX * 2, visualH);
+  }
+
+  // Text Panel
+  const panelTop = headerH - 12 + visualH + visualGap;
+  const panelH = bodyTotalH + boxPadY * 2;
   drawRoundedRect(padX, panelTop, W - padX * 2, panelH, 20);
   ctx.fillStyle = T.panel; ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,0.09)'; ctx.lineWidth = 1.5; ctx.stroke();
 
   let curY = panelTop + boxPadY;
-  const startX = padX + 36;
+  const startX = padX + 34;
   ctx.textAlign = 'left';
 
   for (const blk of layoutBlocks) {
     if (blk.kind === 'spacer') { curY += blk.height; continue; }
     if (blk.kind === 'heading') {
-      curY += 10; ctx.fillStyle = T.accentLight; ctx.font = `900 33px ${ff}`;
-      ctx.fillText(`◆ ${blk.text}`, startX, curY + 30); curY += blk.height - 10; continue;
+      curY += 8; ctx.fillStyle = T.accentLight; ctx.font = `900 31px ${FF}`;
+      ctx.fillText(`◆ ${blk.text}`, startX, curY + 28); curY += blk.height - 8; continue;
     }
     if (blk.kind === 'codebox') {
-      const boxY = curY + 6, boxH = 74;
+      const boxY = curY + 6, boxH = 70;
       drawRoundedRect(startX, boxY, contentW, boxH, 14);
       ctx.fillStyle = T.codeBg; ctx.fill();
       ctx.strokeStyle = T.border; ctx.lineWidth = 2; ctx.stroke();
       ctx.textAlign = 'center'; ctx.fillStyle = T.codeText;
-      ctx.font = `900 40px 'SF Mono', Menlo, monospace`;
-      ctx.fillText(blk.text, startX + contentW / 2, boxY + 51);
+      ctx.font = `900 36px 'SF Mono', Menlo, monospace`;
+      ctx.fillText(blk.text, startX + contentW / 2, boxY + 48);
       ctx.textAlign = 'left'; curY += blk.height; continue;
     }
     if (blk.kind === 'para') {
       for (const lineTokens of blk.lines) {
-        let x = startX; const baseline = curY + 33;
+        let x = startX; const baseline = curY + 31;
         for (const tok of lineTokens) {
           if (tok.type === 'code') {
             ctx.font = `800 ${baseSize}px 'SF Mono', Menlo, monospace`;
             const tw = ctx.measureText(tok.text).width;
-            drawRoundedRect(x, baseline - 31, tw + 20, 40, 8);
+            drawRoundedRect(x, baseline - 29, tw + 18, 38, 8);
             ctx.fillStyle = T.codeBg; ctx.fill();
-            ctx.fillStyle = T.codeText; ctx.fillText(tok.text, x + 10, baseline);
-            x += tw + 24;
+            ctx.fillStyle = T.codeText; ctx.fillText(tok.text, x + 9, baseline);
+            x += tw + 22;
           } else if (tok.type === 'bold') {
-            ctx.font = `800 ${baseSize}px ${ff}`; ctx.fillStyle = T.accentLight;
+            ctx.font = `800 ${baseSize}px ${FF}`; ctx.fillStyle = T.accentLight;
             ctx.fillText(tok.text, x, baseline); x += ctx.measureText(tok.text).width;
           } else {
-            ctx.font = `500 ${baseSize}px ${ff}`; ctx.fillStyle = '#ece9df';
+            ctx.font = `500 ${baseSize}px ${FF}`; ctx.fillStyle = '#ece9df';
             ctx.fillText(tok.text, x, baseline); x += ctx.measureText(tok.text).width;
           }
         }
         curY += lineH;
       }
-      curY += 8;
+      curY += 6;
     }
   }
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(243, 241, 234, 0.72)'; ctx.font = `600 24px ${ff}`;
-  ctx.fillText(footer, W / 2, H - 95);
+  ctx.fillStyle = 'rgba(243, 241, 234, 0.72)'; ctx.font = `600 23px ${FF}`;
+  ctx.fillText(footer, W / 2, H - 88);
 }
 
-['inEpisode', 'inTime', 'inReward', 'inTitle', 'inBody', 'inFooter'].forEach(id => {
+['inEpisode', 'inTime', 'inReward', 'inTitle', 'inBody', 'inFooter', 'inVisualWord'].forEach(id => {
   document.getElementById(id).addEventListener('input', renderCard);
 });
 
+// Share / Download PNG
 function getCardFilename() {
   const ep = (document.getElementById('inEpisode').value.trim() || 'EP01').replace(/[^a-zA-Z0-9_-]/g, '');
   return `appas_plan_${ep}.png`;
@@ -814,18 +1237,12 @@ async function shareCardPngToWhatsApp() {
   const filename = getCardFilename();
   const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
   const file = new File([blob], filename, { type: 'image/png' });
-
-  // 1. iPhone / Mobile: native share sheet with PNG file only (guarantees WhatsApp receives image)
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file] });
       return;
     }
-  } catch (e) {
-    if (e && e.name === 'AbortError') return;
-  }
-
-  // 2. Mac / Desktop: copy PNG image directly to clipboard for instant ⌘V in WhatsApp
+  } catch (e) { if (e && e.name === 'AbortError') return; }
   try {
     if (navigator.clipboard && window.ClipboardItem) {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
@@ -833,8 +1250,6 @@ async function shareCardPngToWhatsApp() {
       return;
     }
   } catch (e) {}
-
-  // 3. Fallback: direct PNG download
   downloadCardPng();
 }
 
@@ -843,20 +1258,14 @@ document.getElementById('btnShareWhatsAppPngPreview').addEventListener('click', 
 document.getElementById('btnDownloadPng').addEventListener('click', downloadCardPng);
 document.getElementById('btnDownloadPngPreview').addEventListener('click', downloadCardPng);
 
-function buildWhatsAppText() {
+document.getElementById('btnCopyText').addEventListener('click', async () => {
   const ep = document.getElementById('inEpisode').value.trim();
   const title = document.getElementById('inTitle').value.trim();
-  const time = document.getElementById('inTime').value.trim();
-  const reward = document.getElementById('inReward').value.trim();
   const body = document.getElementById('inBody').value.trim();
   const footer = document.getElementById('inFooter').value.trim();
-  return `[아빠스플랜 : ${ep}] ${title}\n제한 시간: ${time} | ${reward}\n\n${body}\n\n${footer}`;
-}
-
-document.getElementById('btnCopyText').addEventListener('click', async () => {
   try {
-    await navigator.clipboard.writeText(buildWhatsAppText());
-    showToast('왓츠앱용 텍스트를 복사했습니다!');
+    await navigator.clipboard.writeText(`[아빠스플랜 : ${ep}] ${title}\n\n${body}\n\n${footer}`);
+    showToast('텍스트를 복사했습니다!');
   } catch (e) { showToast('복사에 실패했습니다.'); }
 });
 
@@ -872,6 +1281,8 @@ document.getElementById('btnSaveArchive').addEventListener('click', () => {
     secretAnswer: document.getElementById('inSecretAnswer').value.trim() || '(미입력)',
     footer: document.getElementById('inFooter').value.trim(),
     theme: currentTheme,
+    visualType: currentVisual,
+    visualWord: document.getElementById('inVisualWord').value.trim(),
     hints: [...currentHints]
   };
   state.archive.unshift(item);
@@ -879,6 +1290,7 @@ document.getElementById('btnSaveArchive').addEventListener('click', () => {
   showToast(`${item.episode} 보관함에 저장했습니다!`);
 });
 
+// Scoreboard
 function renderPlayers() {
   const grid = document.getElementById('playersGrid');
   const goal = Math.max(1, parseInt(state.goalPieces, 10) || 10);
@@ -1036,22 +1448,25 @@ function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 }
 
-// Cache-busted dynamic load of episodes.js so iPhone Safari always gets the latest episode!
+window.appasAwardPiece = function (playerIndex, delta, reason) {
+  const p = state.players[playerIndex];
+  if (!p) return;
+  p.pieces = Math.max(0, p.pieces + delta);
+  addLog(`${p.name} +${delta} 피스 (${reason}) → ${p.pieces} 피스`);
+  saveState(); renderPlayers(); renderLogs();
+  showToast(`${p.name}에게 +${delta} 피스 적립 완료!`);
+};
+
 const epScript = document.createElement('script');
 epScript.src = './episodes.js?t=' + Date.now();
-epScript.onload = () => {
-  syncExternalEpisodes();
-  renderPlayers();
-  renderLogs();
-  renderArchive();
-};
-epScript.onerror = () => {
-  renderCard();
-  renderPlayers();
-  renderLogs();
-  renderArchive();
-};
+epScript.onload = () => { syncExternalEpisodes(); renderPlayers(); renderLogs(); renderArchive(); };
+epScript.onerror = () => { renderCard(); renderPlayers(); renderLogs(); renderArchive(); };
 document.body.appendChild(epScript);
+
+const gameScript = document.createElement('script');
+gameScript.src = './games.js?t=' + Date.now();
+gameScript.onload = () => { if (typeof window.initAppasGames === 'function') window.initAppasGames(); };
+document.body.appendChild(gameScript);
 </script>
 </body>
 </html>
