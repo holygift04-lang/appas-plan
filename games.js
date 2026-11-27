@@ -13,8 +13,9 @@
 
   function awardPieceTo(playerIndex, delta, reason) {
     if (typeof window.appasAwardPiece === 'function') {
-      window.appasAwardPiece(playerIndex, delta, reason);
+      return window.appasAwardPiece(playerIndex, delta, reason);
     }
+    return null;
   }
 
   function esc(str) {
@@ -24,6 +25,22 @@
   function getPlayBaseUrl() {
     try { return new URL('play.html', location.href).href; }
     catch (e) { return 'play.html'; }
+  }
+
+  function getStudioBaseUrl() {
+    try { return new URL('index.html', location.href).href; }
+    catch (e) { return 'index.html'; }
+  }
+
+  function appendPieceParams(params) {
+    if (typeof window.appasGetPieceSummary === 'function') {
+      const sum = window.appasGetPieceSummary();
+      params.yb = String(sum.yb || 0);
+      params.yn = String(sum.yn || 0);
+      params.goal = String(sum.goal || 10);
+      if (sum.reward) params.rw = sum.reward;
+    }
+    return params;
   }
 
   const urlParams = new URLSearchParams(location.search);
@@ -36,41 +53,71 @@
   } : null;
 
   function buildAwardBar(reason) {
+    const delta = (activeMission && activeMission.loc) ? 2 : 1;
+    const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+    const pickerHtml = `
+      <div class="award-picker-box" style="margin-top:12px; padding:12px; background:rgba(10,15,29,0.75); border:1.5px solid rgba(212,175,55,0.5); border-radius:12px; text-align:center;">
+        <div style="font-size:13px; font-weight:800; color:#f4dc8c; margin-bottom:9px;">💎 누가 클리어했나요? 본인 이름을 누르면 +${delta} 피스 자동 적립!</div>
+        <div class="award-btn-row" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; max-width:320px; margin:0 auto;">
+          <button class="btn btn-primary" data-award="0" data-delta="${delta}" data-reason="${esc(reason)}" style="padding:12px 8px; font-size:14px;">😎 YB (+${delta} ◆)</button>
+          <button class="btn" data-award="1" data-delta="${delta}" data-reason="${esc(reason)}" style="padding:12px 8px; font-size:14px; border:2px solid #56ccf2; color:#9be7ff;">🔥 YN (+${delta} ◆)</button>
+        </div>
+        <div class="award-done-msg" style="display:none; margin-top:8px;"></div>
+      </div>
+    `;
     if (activeMission && activeMission.loc) {
-      const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
       return `
         <div style="margin-top:12px; padding:16px 14px; background:linear-gradient(145deg, rgba(212,175,55,0.28), rgba(18,25,45,0.95)); border:2px solid #f4dc8c; border-radius:14px; text-align:center; box-shadow:0 0 24px rgba(212,175,55,0.35);">
           <div style="font-size:12px; font-weight:800; letter-spacing:0.08em; color:#f4dc8c; margin-bottom:6px;">🔓 MISSION CLEAR · 비밀 정답 공개 (${now})</div>
           <div style="font-size:13px; color:#d8d5cc; margin-bottom:6px;">${esc(activeMission.ep || '오늘의 정답')}</div>
-          <div style="font-size:25px; font-weight:900; color:#ffffff; padding:10px 14px; background:rgba(0,0,0,0.45); border-radius:10px; border:1px solid rgba(244,220,140,0.5); margin-bottom:8px;">
+          <div style="font-size:25px; font-weight:900; color:#ffffff; padding:10px 14px; background:rgba(0,0,0,0.45); border-radius:10px; border:1px solid rgba(244,220,140,0.5);">
             ✨ ${esc(activeMission.loc)}
           </div>
-          <div style="font-size:12px; color:#f4dc8c;">이 화면을 캡쳐해 왓츠앱으로 아빠에게 보내세요!</div>
+          ${pickerHtml}
         </div>
       `;
     }
-    if (window.APPAS_KIDS_MODE) {
-      const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
-      return `
-        <div style="margin-top:10px; padding:9px 12px; background:rgba(212,175,55,0.12); border:1px dashed rgba(212,175,55,0.5); border-radius:10px; font-size:12.5px; color:#f4dc8c;">
-          📸 <strong>클리어 인증 (${now})</strong> · 이 화면을 캡쳐해서 아빠에게 왓츠앱으로 보내면 <strong>+1 피스</strong>!
-        </div>
-      `;
-    }
-    return `
-      <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:12px;">
-        <button class="btn btn-primary btn-sm" data-award="0" data-reason="${esc(reason)}">YB +1 피스 적립</button>
-        <button class="btn btn-primary btn-sm" data-award="1" data-reason="${esc(reason)}">YN +1 피스 적립</button>
-      </div>
-    `;
+    return pickerHtml;
   }
 
   function bindAwardButtons(container) {
-    container.querySelectorAll('[data-award]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        awardPieceTo(parseInt(btn.dataset.award, 10), 1, btn.dataset.reason);
-        btn.disabled = true;
-        btn.textContent = '적립 완료!';
+    container.querySelectorAll('.award-picker-box').forEach(box => {
+      const btns = box.querySelectorAll('[data-award]');
+      const doneEl = box.querySelector('.award-done-msg');
+      btns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (box.dataset.claimed === '1') return;
+          box.dataset.claimed = '1';
+          const idx = parseInt(btn.dataset.award, 10);
+          const delta = parseInt(btn.dataset.delta, 10) || 1;
+          const reason = btn.dataset.reason || '미니게임 클리어';
+          const res = awardPieceTo(idx, delta, reason);
+          const pName = (res && res.name) || (idx === 0 ? 'YB' : 'YN');
+          const total = (res && typeof res.pieces === 'number') ? res.pieces : delta;
+          const cid = 'c' + Date.now().toString(36) + Math.floor(Math.random() * 999);
+          btns.forEach(b => { b.disabled = true; b.style.opacity = '0.45'; });
+          btn.style.opacity = '1';
+          btn.textContent = `✅ ${pName} 적립 완료!`;
+          if (doneEl) {
+            const reportBtn = window.APPAS_KIDS_MODE
+              ? `<button class="btn btn-whatsapp btn-sm" id="btnReportDad_${cid}" style="margin-top:8px; width:100%;">📲 아빠 폰에도 적립 반영하기 (왓츠앱 전송)</button>`
+              : '';
+            doneEl.style.display = 'block';
+            doneEl.innerHTML = `
+              <div style="font-size:13.5px; font-weight:800; color:#8cf0cd;">🎉 ${esc(pName)} +${delta} 피스 누적 적립 완료! (현재 총 ${total} ◆)</div>
+              ${reportBtn}
+            `;
+            const rep = doneEl.querySelector(`#btnReportDad_${cid}`);
+            if (rep) {
+              rep.addEventListener('click', () => {
+                const claimParams = new URLSearchParams({ claim: pName, delta: String(delta), reason, cid });
+                const claimUrl = `${getStudioBaseUrl()}?${claimParams.toString()}`;
+                const msg = `[아빠스플랜 피스 적립 보고]\n${pName}가 [${reason}] 클리어해서 +${delta} 피스 획득! (내 폰 기준 총 ${total} ◆)\n아빠 폰 점수판에 자동 반영하기 👇\n${claimUrl}`;
+                window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+              });
+            }
+          }
+        });
       });
     });
   }
@@ -430,7 +477,8 @@
           root.querySelector('#pkModeAI').onclick = startSoloAI;
           root.querySelector('#pkDadNewCode').onclick = () => { roomCode = String(Math.floor(1000 + Math.random() * 9000)); render(); };
           root.querySelector('#pkDadShareRoom').onclick = () => {
-            const url = `${getPlayBaseUrl()}?g=poker&match=${roomCode}`;
+            const params = appendPieceParams({ g: 'poker', match: roomCode });
+            const url = `${getPlayBaseUrl()}?${new URLSearchParams(params).toString()}`;
             const msg = `[아빠스플랜 : YB vs YN 인디언 포커 실시간 대전!]\n방 번호: #${roomCode}\nYB, YN 둘 다 아래 링크를 눌러 각자 이름을 선택해 대결해라! 👇\n${url}`;
             window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
           };
@@ -1453,7 +1501,7 @@
         memory: '⚡ 메모리 패턴 5라운드를 클리어하면',
         poker: '🃏 인디언 포커 실시간 대전에서 승리하면'
       };
-      const params = { g, ep, loc };
+      const params = appendPieceParams({ g, ep, loc });
       let extraLine = '';
       if (g === 'poker') {
         const mc = String(Math.floor(1000 + Math.random() * 9000));

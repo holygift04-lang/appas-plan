@@ -32,7 +32,7 @@
     color: var(--text);
     font-family: 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, 'Noto Sans KR', sans-serif;
     min-height: 100vh;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
   header {
@@ -78,6 +78,10 @@
     color: #0b0e17; border-color: transparent;
     box-shadow: 0 6px 18px rgba(212, 175, 55, 0.28);
   }
+  .btn-whatsapp {
+    background: linear-gradient(135deg, #25d366, #179e4a);
+    color: #07190e; border-color: transparent;
+  }
   .btn-danger { border-color: rgba(201, 59, 75, 0.5); color: #ff99a4; }
   .btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 8px; }
 
@@ -91,6 +95,52 @@
   .pill.active {
     border-color: var(--gold); color: var(--gold-light); background: var(--gold-dim);
   }
+
+  /* 하단 고정 피스 개수 확인 바 & 모달 */
+  .piece-dock {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: rgba(8, 11, 20, 0.94);
+    border-top: 1px solid var(--border-strong);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    display: flex; justify-content: center;
+  }
+  .piece-dock-btn {
+    width: 100%; max-width: 752px;
+    border: 1.5px solid var(--border-strong);
+    background: linear-gradient(135deg, rgba(212,175,55,0.22), rgba(21,29,50,0.95));
+    color: var(--gold-light); padding: 12px 16px; border-radius: 12px;
+    font-size: 14px; font-weight: 800; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+  }
+  .piece-modal-backdrop {
+    position: fixed; inset: 0; z-index: 90;
+    background: rgba(4, 6, 12, 0.78); backdrop-filter: blur(6px);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .piece-modal-backdrop.open { display: flex; }
+  .piece-modal {
+    width: 100%; max-width: 440px; max-height: 82vh; overflow-y: auto;
+    background: #101626; border: 1.5px solid var(--border-strong);
+    border-radius: 18px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.7);
+  }
+  .pm-card {
+    background: linear-gradient(160deg, #162038, #0e1424);
+    border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 10px;
+  }
+  .pm-bar { height: 8px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+  .pm-fill { height: 100%; background: linear-gradient(90deg, #b88b1e, #f4dc8c); border-radius: 999px; }
+
+  .toast {
+    position: fixed; bottom: calc(82px + env(safe-area-inset-bottom)); right: 20px; left: 20px;
+    max-width: 360px; margin: 0 auto; text-align: center;
+    background: #18223a; border: 1px solid var(--gold); color: var(--gold-light);
+    padding: 12px 18px; border-radius: 12px; font-size: 13.5px; font-weight: 700;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    opacity: 0; transform: translateY(12px); pointer-events: none; transition: all 0.2s ease; z-index: 120;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
 </style>
 </head>
 <body>
@@ -100,7 +150,7 @@
     <div class="brand-emblem">◆</div>
     <div>
       <h1>아빠스플랜 · 게임 라운지</h1>
-      <p>YB & YN 전용 플레이어 모드 (클리어 화면을 캡쳐해 아빠에게 보내세요!)</p>
+      <p>YB & YN 전용 플레이어 모드 · 클리어 시 이름 선택해 피스 자동 적립!</p>
     </div>
   </div>
 </header>
@@ -111,10 +161,170 @@
   </section>
 </main>
 
+<!-- 하단 고정 피스 개수 확인 바 -->
+<div class="piece-dock">
+  <button class="piece-dock-btn" id="btnOpenPieceModal">
+    <span>◆ 피스 개수 확인</span>
+    <span id="dockPieceSummary" style="font-size:13px; color:#fff;">YB 0 ◆ · YN 0 ◆</span>
+  </button>
+</div>
+
+<!-- 피스 현황 모달 -->
+<div class="piece-modal-backdrop" id="pieceModalBackdrop">
+  <div class="piece-modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+      <div style="font-size:16px; font-weight:900; color:var(--gold-light);">◆ YB & YN 누적 피스 현황</div>
+      <button class="btn btn-sm" id="btnClosePieceModal">닫기</button>
+    </div>
+    <div id="pieceModalBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
-  // 아이들 전용 모드: 정답·힌트·피스 직접 수정 기능 완전 차단
+  // 아이들 전용 모드: 정답·힌트·임의 수정 차단, 클리어 시 본인 이름으로 자동 누적 적립!
   window.APPAS_KIDS_MODE = true;
+
+  const STORAGE_KEY = 'appas_plan_studio_v1';
+  const BACKUP_KEY = 'appas_plan_pieces_backup_v1';
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(window.__toastTimer);
+    window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+  }
+  window.showToast = showToast;
+
+  function loadStudioState() {
+    let st = null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
+      if (raw) st = JSON.parse(raw);
+    } catch (e) {}
+    if (!st || !Array.isArray(st.players) || st.players.length < 2) {
+      st = {
+        goalPieces: 10,
+        goalReward: '저녁 메뉴 선택권 + 간식',
+        players: [
+          { id: 'p_yb', name: 'YB', pieces: 0 },
+          { id: 'p_yn', name: 'YN', pieces: 0 }
+        ],
+        logs: [],
+        archive: [],
+        claimedIds: []
+      };
+    }
+    // URL에 아빠가 실어 보낸 최신 누적 피스(&yb=..&yn=..&goal=..)와 자동 병합 (절대 초기화되지 않도록 최대값 유지)
+    const up = new URLSearchParams(location.search);
+    const urlYb = parseInt(up.get('yb'), 10);
+    const urlYn = parseInt(up.get('yn'), 10);
+    const urlGoal = parseInt(up.get('goal'), 10);
+    const urlRw = up.get('rw');
+    if (!isNaN(urlYb) && st.players[0]) st.players[0].pieces = Math.max(st.players[0].pieces || 0, urlYb);
+    if (!isNaN(urlYn) && st.players[1]) st.players[1].pieces = Math.max(st.players[1].pieces || 0, urlYn);
+    if (!isNaN(urlGoal) && urlGoal > 0) st.goalPieces = urlGoal;
+    if (urlRw) st.goalReward = urlRw;
+    saveStudioState(st);
+    return st;
+  }
+
+  function saveStudioState(st) {
+    try {
+      const json = JSON.stringify(st);
+      localStorage.setItem(STORAGE_KEY, json);
+      localStorage.setItem(BACKUP_KEY, json);
+    } catch (e) {}
+  }
+
+  let kidState = loadStudioState();
+
+  function escHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function refreshPieceDock() {
+    const p0 = kidState.players[0] || { name: 'YB', pieces: 0 };
+    const p1 = kidState.players[1] || { name: 'YN', pieces: 0 };
+    const el = document.getElementById('dockPieceSummary');
+    if (el) el.textContent = `${p0.name} ${p0.pieces} ◆ · ${p1.name} ${p1.pieces} ◆`;
+  }
+
+  function renderPieceModal() {
+    const body = document.getElementById('pieceModalBody');
+    const goal = Math.max(1, parseInt(kidState.goalPieces, 10) || 10);
+    const cards = kidState.players.map(p => {
+      const pct = Math.min(100, Math.max(0, Math.round(((p.pieces || 0) / goal) * 100)));
+      const rem = Math.max(0, goal - (p.pieces || 0));
+      return `
+        <div class="pm-card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:17px; color:#fff;">${escHtml(p.name)}</strong>
+            <span style="padding:4px 12px; border-radius:999px; background:var(--gold-dim); border:1px solid var(--border-strong); color:var(--gold-light); font-weight:900; font-size:15px;">◆ ${p.pieces || 0} 피스</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:8px;">
+            <span>목표: ${escHtml(kidState.goalReward || '보상')} (${goal} ◆)</span>
+            <span>${rem === 0 ? '🎉 보상 달성!' : rem + '피스 남음'}</span>
+          </div>
+          <div class="pm-bar"><div class="pm-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    }).join('');
+
+    const logs = (kidState.logs || []).slice(0, 8);
+    const logHtml = logs.length
+      ? logs.map(l => `<div style="display:flex; justify-content:space-between; gap:8px; padding:7px 10px; background:rgba(255,255,255,0.04); border-radius:8px; font-size:12px; margin-bottom:6px;"><span>${escHtml(l.text)}</span><span style="color:var(--muted); white-space:nowrap;">${escHtml(l.time)}</span></div>`).join('')
+      : '<div style="font-size:12.5px; color:var(--muted); text-align:center; padding:8px;">아직 획득 기록이 없습니다. 게임을 클리어해 첫 피스를 획득하세요!</div>';
+
+    body.innerHTML = `
+      ${cards}
+      <div style="font-size:12.5px; font-weight:800; color:var(--gold-light); margin:14px 0 8px;">최근 피스 획득 기록</div>
+      ${logHtml}
+    `;
+  }
+
+  document.getElementById('btnOpenPieceModal').addEventListener('click', () => {
+    kidState = loadStudioState();
+    renderPieceModal();
+    document.getElementById('pieceModalBackdrop').classList.add('open');
+  });
+  document.getElementById('btnClosePieceModal').addEventListener('click', () => {
+    document.getElementById('pieceModalBackdrop').classList.remove('open');
+  });
+  document.getElementById('pieceModalBackdrop').addEventListener('click', e => {
+    if (e.target.id === 'pieceModalBackdrop') e.target.classList.remove('open');
+  });
+
+  window.appasGetPieceSummary = function () {
+    return {
+      yb: (kidState.players[0] && kidState.players[0].pieces) || 0,
+      yn: (kidState.players[1] && kidState.players[1].pieces) || 0,
+      goal: parseInt(kidState.goalPieces, 10) || 10,
+      reward: kidState.goalReward || '저녁 메뉴 선택권 + 간식'
+    };
+  };
+
+  window.appasAwardPiece = function (playerIndex, delta, reason) {
+    kidState = loadStudioState();
+    const p = kidState.players[playerIndex];
+    if (!p) return null;
+    p.pieces = Math.max(0, (p.pieces || 0) + delta);
+    const now = new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    kidState.logs = kidState.logs || [];
+    kidState.logs.unshift({ time: now, text: `${p.name} +${delta} 피스 (${reason}) → 누적 ${p.pieces} 피스` });
+    if (kidState.logs.length > 50) kidState.logs.pop();
+    saveStudioState(kidState);
+    refreshPieceDock();
+    showToast(`💎 ${p.name} +${delta} 피스 적립 완료! (현재 총 ${p.pieces} 피스)`);
+    return { name: p.name, pieces: p.pieces, delta };
+  };
+
+  refreshPieceDock();
+
   const gameScript = document.createElement('script');
   gameScript.src = './games.js?t=' + Date.now();
   gameScript.onload = () => {

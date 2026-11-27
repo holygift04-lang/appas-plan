@@ -34,7 +34,7 @@
     color: var(--text);
     font-family: 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, 'Noto Sans KR', sans-serif;
     min-height: 100vh;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
   header {
@@ -218,13 +218,48 @@
   }
   .spoiler.revealed { background: rgba(212, 175, 55, 0.18); color: var(--gold-light); }
 
+  .piece-dock {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: rgba(8, 11, 20, 0.94);
+    border-top: 1px solid var(--border-strong);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    display: flex; justify-content: center;
+  }
+  .piece-dock-btn {
+    width: 100%; max-width: 1308px;
+    border: 1.5px solid var(--border-strong);
+    background: linear-gradient(135deg, rgba(212,175,55,0.22), rgba(21,29,50,0.95));
+    color: var(--gold-light); padding: 11px 16px; border-radius: 12px;
+    font-size: 14px; font-weight: 800; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+  }
+  .piece-modal-backdrop {
+    position: fixed; inset: 0; z-index: 90;
+    background: rgba(4, 6, 12, 0.78); backdrop-filter: blur(6px);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .piece-modal-backdrop.open { display: flex; }
+  .piece-modal {
+    width: 100%; max-width: 460px; max-height: 82vh; overflow-y: auto;
+    background: #101626; border: 1.5px solid var(--border-strong);
+    border-radius: 18px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.7);
+  }
+  .pm-card {
+    background: linear-gradient(160deg, #162038, #0e1424);
+    border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 10px;
+  }
+  .pm-bar { height: 8px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+  .pm-fill { height: 100%; background: linear-gradient(90deg, #b88b1e, #f4dc8c); border-radius: 999px; }
+
   .toast {
-    position: fixed; bottom: calc(22px + env(safe-area-inset-bottom)); right: 20px; left: 20px;
+    position: fixed; bottom: calc(82px + env(safe-area-inset-bottom)); right: 20px; left: 20px;
     max-width: 360px; margin: 0 auto; text-align: center;
     background: #18223a; border: 1px solid var(--gold); color: var(--gold-light);
     padding: 12px 18px; border-radius: 12px; font-size: 13.5px; font-weight: 700;
     box-shadow: 0 10px 28px rgba(0,0,0,0.45);
-    opacity: 0; transform: translateY(12px); pointer-events: none; transition: all 0.2s ease; z-index: 100;
+    opacity: 0; transform: translateY(12px); pointer-events: none; transition: all 0.2s ease; z-index: 120;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
 </style>
@@ -437,10 +472,28 @@
   </section>
 </main>
 
+<div class="piece-dock">
+  <button class="piece-dock-btn" id="btnOpenPieceModal">
+    <span>◆ 피스 개수 확인</span>
+    <span id="dockPieceSummary" style="font-size:13px; color:#fff;">YB 0 ◆ · YN 0 ◆</span>
+  </button>
+</div>
+
+<div class="piece-modal-backdrop" id="pieceModalBackdrop">
+  <div class="piece-modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+      <div style="font-size:16px; font-weight:900; color:var(--gold-light);">◆ YB & YN 누적 피스 현황</div>
+      <button class="btn btn-sm" id="btnClosePieceModal">닫기</button>
+    </div>
+    <div id="pieceModalBody"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
 const STORAGE_KEY = 'appas_plan_studio_v1';
+const BACKUP_KEY = 'appas_plan_pieces_backup_v1';
 
 const THEMES = {
   gold: {
@@ -523,7 +576,7 @@ let lockSeed = 7;
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(BACKUP_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.players) && parsed.players.length === 2 &&
@@ -531,6 +584,9 @@ function loadState() {
         parsed.players[0].name = 'YB';
         parsed.players[1].name = 'YN';
       }
+      if (!Array.isArray(parsed.claimedIds)) parsed.claimedIds = [];
+      if (!Array.isArray(parsed.logs)) parsed.logs = [];
+      if (!Array.isArray(parsed.archive)) parsed.archive = [];
       return parsed;
     }
   } catch (e) {}
@@ -542,12 +598,17 @@ function loadState() {
       { id: 'p_yn', name: 'YN', pieces: 0 }
     ],
     logs: [],
-    archive: []
+    archive: [],
+    claimedIds: []
   };
 }
 
 function saveState() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  try {
+    const json = JSON.stringify(state);
+    localStorage.setItem(STORAGE_KEY, json);
+    localStorage.setItem(BACKUP_KEY, json);
+  } catch (e) {}
 }
 
 function showToast(msg) {
@@ -1529,7 +1590,7 @@ function renderCard() {
   const visualH = measureVisualBlockHeight(W);
   const visualGap = visualH > 0 ? 28 : 0;
   const bodyTotalH = layoutBlocks.reduce((acc, b) => acc + b.height, 0);
-  const headerH = 368, footerH = 155, boxPadY = 46;
+  const headerH = 368, footerH = 224, boxPadY = 46;
   const H = Math.max(1380, headerH + visualH + visualGap + bodyTotalH + boxPadY * 2 + footerH);
   canvas.width = W; canvas.height = H;
   document.getElementById('sizeBadge').textContent = `${W} × ${H} px`;
@@ -1640,9 +1701,21 @@ function renderCard() {
     }
   }
 
+  // 하단 누적 피스 현황 바 (미션카드 전송 시 현재 피스 확인용)
+  const p0 = (state && state.players && state.players[0]) || { name: 'YB', pieces: 0 };
+  const p1 = (state && state.players && state.players[1]) || { name: 'YN', pieces: 0 };
+  const goalP = (state && state.goalPieces) || 10;
+  const scoreBarY = H - 186;
+  drawRoundedRect(padX, scoreBarY, W - padX * 2, 58, 14);
+  ctx.fillStyle = 'rgba(212, 175, 55, 0.11)'; ctx.fill();
+  ctx.strokeStyle = T.border; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = T.accentLight; ctx.font = `800 24px ${FF}`;
+  ctx.fillText(`◆ 현재 누적 피스   |   ${p0.name} : ${p0.pieces || 0} ◆   ·   ${p1.name} : ${p1.pieces || 0} ◆   (목표 ${goalP} ◆)`, W / 2, scoreBarY + 37);
+
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(243, 241, 234, 0.72)'; ctx.font = `600 23px ${FF}`;
-  ctx.fillText(footer, W / 2, H - 88);
+  ctx.fillText(footer, W / 2, H - 82);
 }
 
 ['inEpisode', 'inTime', 'inReward', 'inTitle', 'inBody', 'inFooter', 'inVisualWord'].forEach(id => {
@@ -1767,22 +1840,26 @@ function renderPlayers() {
       const p = state.players.find(x => x.id === btn.dataset.id);
       if (!p) return;
       if (btn.dataset.action === 'reset') {
+        if (!confirm(`${p.name}의 누적 피스(${p.pieces} ◆)를 정말 0으로 초기화할까요?`)) return;
         p.pieces = 0; addLog(`${p.name} 피스 초기화 (보상 교환)`);
       } else {
         const delta = parseInt(btn.dataset.delta, 10);
-        p.pieces = Math.max(0, p.pieces + delta);
-        addLog(`${p.name} ${delta > 0 ? '+' + delta : delta} 피스 (${btn.dataset.reason}) → ${p.pieces} 피스`);
+        p.pieces = Math.max(0, (p.pieces || 0) + delta);
+        addLog(`${p.name} ${delta > 0 ? '+' + delta : delta} 피스 (${btn.dataset.reason}) → 누적 ${p.pieces} 피스`);
       }
-      saveState(); renderPlayers(); renderLogs();
+      saveState(); renderPlayers(); renderLogs(); refreshPieceDock(); renderCard();
     });
   });
 
   grid.querySelectorAll('[data-action="delete"]').forEach(btn => {
     btn.addEventListener('click', () => {
+      const p = state.players.find(x => x.id === btn.dataset.id);
+      if (p && !confirm(`${p.name} 플레이어를 삭제할까요?`)) return;
       state.players = state.players.filter(x => x.id !== btn.dataset.id);
-      saveState(); renderPlayers();
+      saveState(); renderPlayers(); refreshPieceDock(); renderCard();
     });
   });
+  refreshPieceDock();
 }
 
 function addLog(text) {
@@ -1882,19 +1959,96 @@ function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 }
 
+function refreshPieceDock() {
+  const p0 = state.players[0] || { name: 'YB', pieces: 0 };
+  const p1 = state.players[1] || { name: 'YN', pieces: 0 };
+  const el = document.getElementById('dockPieceSummary');
+  if (el) el.textContent = `${p0.name} ${p0.pieces || 0} ◆ · ${p1.name} ${p1.pieces || 0} ◆`;
+}
+
+function renderPieceModal() {
+  const body = document.getElementById('pieceModalBody');
+  if (!body) return;
+  const goal = Math.max(1, parseInt(state.goalPieces, 10) || 10);
+  const cards = state.players.map(p => {
+    const pct = Math.min(100, Math.max(0, Math.round(((p.pieces || 0) / goal) * 100)));
+    const rem = Math.max(0, goal - (p.pieces || 0));
+    return `
+      <div class="pm-card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:17px; color:#fff;">${escapeHtml(p.name)}</strong>
+          <span style="padding:4px 12px; border-radius:999px; background:var(--gold-dim); border:1px solid var(--border-strong); color:var(--gold-light); font-weight:900; font-size:15px;">◆ ${p.pieces || 0} 피스</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:8px;">
+          <span>목표: ${escapeHtml(state.goalReward || '보상')} (${goal} ◆)</span>
+          <span>${rem === 0 ? '🎉 보상 달성!' : rem + '피스 남음'}</span>
+        </div>
+        <div class="pm-bar"><div class="pm-fill" style="width:${pct}%"></div></div>
+      </div>
+    `;
+  }).join('');
+  const logs = (state.logs || []).slice(0, 8);
+  const logHtml = logs.length
+    ? logs.map(l => `<div style="display:flex; justify-content:space-between; gap:8px; padding:7px 10px; background:rgba(255,255,255,0.04); border-radius:8px; font-size:12px; margin-bottom:6px;"><span>${escapeHtml(l.text)}</span><span style="color:var(--muted); white-space:nowrap;">${escapeHtml(l.time)}</span></div>`).join('')
+    : '<div style="font-size:12.5px; color:var(--muted); text-align:center; padding:8px;">아직 획득 기록이 없습니다.</div>';
+  body.innerHTML = `${cards}<div style="font-size:12.5px; font-weight:800; color:var(--gold-light); margin:14px 0 8px;">최근 피스 획득 기록</div>${logHtml}`;
+}
+
+document.getElementById('btnOpenPieceModal').addEventListener('click', () => {
+  renderPieceModal();
+  document.getElementById('pieceModalBackdrop').classList.add('open');
+});
+document.getElementById('btnClosePieceModal').addEventListener('click', () => {
+  document.getElementById('pieceModalBackdrop').classList.remove('open');
+});
+document.getElementById('pieceModalBackdrop').addEventListener('click', e => {
+  if (e.target.id === 'pieceModalBackdrop') e.target.classList.remove('open');
+});
+
+window.appasGetPieceSummary = function () {
+  return {
+    yb: (state.players[0] && state.players[0].pieces) || 0,
+    yn: (state.players[1] && state.players[1].pieces) || 0,
+    goal: parseInt(state.goalPieces, 10) || 10,
+    reward: state.goalReward || '저녁 메뉴 선택권 + 간식'
+  };
+};
+
 window.appasAwardPiece = function (playerIndex, delta, reason) {
   const p = state.players[playerIndex];
-  if (!p) return;
-  p.pieces = Math.max(0, p.pieces + delta);
-  addLog(`${p.name} +${delta} 피스 (${reason}) → ${p.pieces} 피스`);
-  saveState(); renderPlayers(); renderLogs();
-  showToast(`${p.name}에게 +${delta} 피스 적립 완료!`);
+  if (!p) return null;
+  p.pieces = Math.max(0, (p.pieces || 0) + delta);
+  addLog(`${p.name} +${delta} 피스 (${reason}) → 누적 ${p.pieces} 피스`);
+  saveState(); renderPlayers(); renderLogs(); refreshPieceDock(); renderCard();
+  showToast(`💎 ${p.name} +${delta} 피스 누적 적립 완료! (현재 총 ${p.pieces} ◆)`);
+  return { name: p.name, pieces: p.pieces, delta };
 };
+
+function processIncomingClaim() {
+  const up = new URLSearchParams(location.search);
+  const claimName = (up.get('claim') || '').trim();
+  const delta = parseInt(up.get('delta'), 10);
+  const reason = (up.get('reason') || '게임 미션 클리어').trim();
+  const cid = (up.get('cid') || '').trim();
+  if (!claimName || isNaN(delta) || delta <= 0) return;
+  state.claimedIds = state.claimedIds || [];
+  if (cid && state.claimedIds.includes(cid)) {
+    showToast('이미 적립 완료된 기록입니다.');
+  } else {
+    let idx = state.players.findIndex(p => p.name.toUpperCase() === claimName.toUpperCase());
+    if (idx < 0) idx = claimName.toUpperCase() === 'YN' ? 1 : 0;
+    window.appasAwardPiece(idx, delta, reason);
+    if (cid) { state.claimedIds.push(cid); saveState(); }
+    const tabBtn = document.querySelector('[data-tab="pieces"]');
+    if (tabBtn) tabBtn.click();
+  }
+  try { history.replaceState({}, '', location.pathname); } catch (e) {}
+}
 
 const epScript = document.createElement('script');
 epScript.src = './episodes.js?t=' + Date.now();
-epScript.onload = () => { syncExternalEpisodes(); renderPlayers(); renderLogs(); renderArchive(); };
-epScript.onerror = () => { renderCard(); renderPlayers(); renderLogs(); renderArchive(); };
+epScript.onload = () => { syncExternalEpisodes(); renderPlayers(); renderLogs(); renderArchive(); processIncomingClaim(); };
+epScript.onerror = () => { renderCard(); renderPlayers(); renderLogs(); renderArchive(); processIncomingClaim(); };
 document.body.appendChild(epScript);
 
 const peerScript = document.createElement('script');
