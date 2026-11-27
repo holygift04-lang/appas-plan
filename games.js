@@ -28,8 +28,9 @@
 
   const urlParams = new URLSearchParams(location.search);
   const initialRoomCode = urlParams.get('room') || '';
+  const matchCodeParam = urlParams.get('match') || '';
   const activeMission = urlParams.get('loc') ? {
-    g: urlParams.get('g') || (initialRoomCode ? 'poker' : 'mines'),
+    g: urlParams.get('g') || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines'),
     ep: urlParams.get('ep') || 'MISSION',
     loc: urlParams.get('loc')
   } : null;
@@ -201,17 +202,19 @@
       if (typeof playTone === 'function') playTone(700, 0.05, 'triangle', 0.09);
     }
 
-    function createOnlineRoom() {
+    let retryJoinTimer = null;
+    function createOnlineRoom(fixedCode) {
       if (typeof Peer === 'undefined') { netStatus = '실시간 연결 모듈 로딩 중... 잠시 후 다시 눌러주세요.'; render(); return; }
+      clearInterval(retryJoinTimer);
       cleanupPeer();
       myRole = 'A';
-      roomCode = String(Math.floor(1000 + Math.random() * 9000));
-      netStatus = `방 코드 [${roomCode}] 생성 중...`;
+      roomCode = fixedCode ? String(fixedCode) : String(Math.floor(1000 + Math.random() * 9000));
+      netStatus = `YB 입장 완료! (방 #${roomCode}) YN이 입장하면 자동 시작됩니다...`;
       phase = 'lobby'; render();
 
       peer = new Peer('appasplan-poker-' + roomCode);
       peer.on('open', () => {
-        netStatus = `방 코드 [${roomCode}] 준비 완료! 상대방(YN) 접속 대기 중...`;
+        netStatus = `YB 입장 완료! (방 #${roomCode}) YN 접속 대기 중...`;
         render();
       });
       peer.on('connection', c => {
@@ -231,21 +234,30 @@
     }
 
     let guestDeckLeft = 20;
-    function joinOnlineRoom(code) {
+    function joinOnlineRoom(code, autoRetry = false) {
       const clean = String(code || '').replace(/[^0-9]/g, '');
       if (clean.length !== 4) { netStatus = '4자리 숫자 방 코드를 입력하세요.'; render(); return; }
-      if (typeof Peer === 'undefined') { setTimeout(() => joinOnlineRoom(clean), 600); return; }
+      if (typeof Peer === 'undefined') { setTimeout(() => joinOnlineRoom(clean, autoRetry), 600); return; }
+      clearInterval(retryJoinTimer);
       cleanupPeer();
       myRole = 'B';
       roomCode = clean;
-      netStatus = `방 [${roomCode}]에 연결하는 중...`;
+      netStatus = `YN 입장 완료! 방 #${roomCode}의 YB를 찾는 중...`;
       phase = 'lobby'; render();
 
       peer = new Peer();
-      peer.on('open', () => {
-        conn = peer.connect('appasplan-poker-' + roomCode);
-        conn.on('open', () => { netStatus = '방장(YB)과 연결되었습니다! 카드 배분 중...'; render(); });
-        conn.on('data', d => {
+      let connected = false;
+      const attemptConnect = () => {
+        if (connected || !peer || peer.destroyed) return;
+        const c = peer.connect('appasplan-poker-' + roomCode);
+        conn = c;
+        c.on('open', () => {
+          connected = true;
+          clearInterval(retryJoinTimer);
+          netStatus = 'YB와 연결 완료! 카드 배분 중...';
+          render();
+        });
+        c.on('data', d => {
           if (d && d.type === 'sync') {
             chipsA = d.chipsA; chipsB = d.chipsB; pot = d.pot;
             cardA = d.cardA; cardB = d.cardB; round = d.round;
@@ -257,9 +269,26 @@
             render();
           }
         });
-        conn.on('close', () => { netStatus = '방장과의 연결이 종료되었습니다.'; phase = 'lobby'; render(); });
+        c.on('close', () => { connected = false; netStatus = 'YB와의 연결이 종료되었습니다.'; phase = 'lobby'; render(); });
+      };
+
+      peer.on('open', () => {
+        attemptConnect();
+        if (autoRetry) {
+          retryJoinTimer = setInterval(() => {
+            if (!connected) attemptConnect();
+          }, 1800);
+        }
       });
-      peer.on('error', () => { netStatus = '방을 찾을 수 없습니다. 방 코드를 확인하세요.'; render(); });
+      peer.on('error', () => {
+        if (autoRetry && !connected) {
+          netStatus = `YB가 아직 입장 전입니다... YB가 들어오면 자동 연결됩니다! (방 #${roomCode})`;
+          render();
+        } else {
+          netStatus = '방을 찾을 수 없습니다. 방 코드를 확인하세요.';
+          render();
+        }
+      });
     }
 
     function sendMyAction(action) {
@@ -359,6 +388,55 @@
       `;
 
       if (mode === 'online' && phase === 'lobby') {
+        // CASE 1: 아이들이 아빠가 보낸 대전 링크(?match=XXXX)로 들어온 경우!
+        if (matchCodeParam) {
+          root.innerHTML = `
+            ${modeBar}
+            <div style="background:radial-gradient(circle at top,#14302a,#0b1322); border:2px solid var(--border-strong); border-radius:16px; padding:22px 16px; text-align:center;">
+              <div style="font-size:12px; font-weight:800; color:var(--gold-light); letter-spacing:0.1em;">ROOM #${esc(matchCodeParam)}</div>
+              <div style="font-size:19px; font-weight:900; color:#fff; margin:6px 0 8px;">🃏 YB vs YN 실시간 인디언 포커</div>
+              <div style="font-size:13px; color:var(--muted); margin-bottom:18px;">본인 이름을 누르면 두 사람의 폰이 자동으로 연결됩니다!</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:340px; margin:0 auto;">
+                <button class="btn btn-primary" id="pkRoleYB" style="padding:18px 10px; font-size:16px;">😎 나는 YB</button>
+                <button class="btn" id="pkRoleYN" style="padding:18px 10px; font-size:16px; border:2px solid #56ccf2; color:#9be7ff;">🔥 나는 YN</button>
+              </div>
+              ${netStatus ? `<div style="margin-top:14px; font-size:13.5px; font-weight:700; color:#8be4ff;">${esc(netStatus)}</div>` : ''}
+            </div>
+          `;
+          root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
+          root.querySelector('#pkModeAI').onclick = startSoloAI;
+          root.querySelector('#pkRoleYB').onclick = () => createOnlineRoom(matchCodeParam);
+          root.querySelector('#pkRoleYN').onclick = () => joinOnlineRoom(matchCodeParam, true);
+          return;
+        }
+
+        // CASE 2: 아빠 스튜디오(index.html) — 아빠는 참여 안 하고 YB·YN 대전방 링크만 개설해 왓츠앱 공유!
+        if (!window.APPAS_KIDS_MODE) {
+          const previewCode = roomCode || String(Math.floor(1000 + Math.random() * 9000));
+          roomCode = previewCode;
+          root.innerHTML = `
+            ${modeBar}
+            <div style="background:radial-gradient(circle at top,#14302a,#0b1322); border:1.5px solid var(--border-strong); border-radius:16px; padding:20px; text-align:center;">
+              <div style="font-size:16px; font-weight:900; color:var(--gold-light); margin-bottom:6px;">🃏 YB vs YN 대전방 개설 (아빠 미참여)</div>
+              <div style="font-size:13px; color:var(--muted); margin-bottom:14px;">아래 버튼으로 방 링크를 왓츠앱 단톡방에 보내면, <strong>YB와 YN이 각자 폰에서 링크를 눌러 둘이서 바로 실시간 대결</strong>합니다!</div>
+              <div style="font-size:28px; font-weight:900; letter-spacing:0.18em; color:#f4dc8c; margin-bottom:12px;">ROOM #${roomCode}</div>
+              <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                <button class="btn btn-whatsapp" id="pkDadShareRoom" style="flex:1; min-width:220px;">왓츠앱으로 YB·YN 대전방 링크 공유</button>
+                <button class="btn" id="pkDadNewCode">새 방 번호</button>
+              </div>
+            </div>
+          `;
+          root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
+          root.querySelector('#pkModeAI').onclick = startSoloAI;
+          root.querySelector('#pkDadNewCode').onclick = () => { roomCode = String(Math.floor(1000 + Math.random() * 9000)); render(); };
+          root.querySelector('#pkDadShareRoom').onclick = () => {
+            const url = `${getPlayBaseUrl()}?g=poker&match=${roomCode}`;
+            const msg = `[아빠스플랜 : YB vs YN 인디언 포커 실시간 대전!]\n방 번호: #${roomCode}\nYB, YN 둘 다 아래 링크를 눌러 각자 이름을 선택해 대결해라! 👇\n${url}`;
+            window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+          };
+          return;
+        }
+
         const inviteHtml = (myRole === 'A' && roomCode) ? `
           <div style="margin-top:14px; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px; text-align:center;">
             <div style="font-size:12px; color:var(--muted);">방 코드</div>
@@ -384,8 +462,8 @@
         `;
         root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
         root.querySelector('#pkModeAI').onclick = startSoloAI;
-        root.querySelector('#pkCreateRoom').onclick = createOnlineRoom;
-        root.querySelector('#pkJoinBtn').onclick = () => joinOnlineRoom(root.querySelector('#pkJoinInput').value);
+        root.querySelector('#pkCreateRoom').onclick = () => createOnlineRoom();
+        root.querySelector('#pkJoinBtn').onclick = () => joinOnlineRoom(root.querySelector('#pkJoinInput').value, true);
         if (root.querySelector('#pkInviteWA')) {
           root.querySelector('#pkInviteWA').onclick = () => {
             const url = buildRoomInviteUrl();
@@ -1375,9 +1453,16 @@
         memory: '⚡ 메모리 패턴 5라운드를 클리어하면',
         poker: '🃏 인디언 포커 실시간 대전에서 승리하면'
       };
-      const q = new URLSearchParams({ g, ep, loc }).toString();
+      const params = { g, ep, loc };
+      let extraLine = '';
+      if (g === 'poker') {
+        const mc = String(Math.floor(1000 + Math.random() * 9000));
+        params.match = mc;
+        extraLine = `\n(방 번호 #${mc} — YB, YN 둘 다 이 링크를 눌러 본인 이름을 선택해!)`;
+      }
+      const q = new URLSearchParams(params).toString();
       const url = `${getPlayBaseUrl()}?${q}`;
-      const msg = `[아빠스플랜 : 오늘은 게임 미션이다!]\n질문: ${ep}\n\n${names[g]} 정답이 공개된다!\n아래 링크를 눌러 바로 도전해라 👇\n${url}`;
+      const msg = `[아빠스플랜 : 오늘은 게임 미션이다!]\n질문: ${ep}\n\n${names[g]} 정답이 공개된다!${extraLine}\n아래 링크를 눌러 바로 도전해라 👇\n${url}`;
       return { url, msg };
     }
 
@@ -1405,8 +1490,8 @@
     const lounge = document.getElementById('gamesLounge');
     if (!lounge) return;
 
-    if (window.APPAS_KIDS_MODE && (activeMission || initialRoomCode)) {
-      const g = (activeMission && activeMission.g) || (initialRoomCode ? 'poker' : 'mines');
+    if (window.APPAS_KIDS_MODE && (activeMission || initialRoomCode || matchCodeParam)) {
+      const g = (activeMission && activeMission.g) || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines');
       const titles = {
         mines: '💣 지뢰찾기 미션',
         stairs: '🏃‍♂️ 무한의 계단 미션',
