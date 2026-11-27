@@ -260,6 +260,9 @@
             <button class="pill active" data-visual="geometry">◆ 도형 연산</button>
             <button class="pill" data-visual="clock">🕒 24시 시계</button>
             <button class="pill" data-visual="xor">▦ 타일 겹치기(XOR)</button>
+            <button class="pill" data-visual="binary">💡 2진수 전구</button>
+            <button class="pill" data-visual="laser">🔎 거울 레이저</button>
+            <button class="pill" data-visual="lock">🔐 금고 자물쇠</button>
             <button class="pill" data-visual="image">🖼️ 이미지 첨부</button>
             <button class="pill" data-visual="none">텍스트만</button>
           </div>
@@ -281,6 +284,20 @@
               <input type="file" id="inCustomImage" accept="image/*" style="flex:1; font-size:13px;" />
               <button class="btn btn-sm btn-danger" id="btnClearImage">이미지 제거</button>
             </div>
+          </div>
+
+          <div class="visual-config" style="margin-top:10px; border-style:solid; border-color:rgba(86,204,242,0.35); background:rgba(86,204,242,0.06);">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+              <label style="margin:0; color:#7dd3fc;">🤝 YB · YN 협동 분할 모드 (카드를 반반 쪼개서 보내기)</label>
+            </div>
+            <div class="pills" id="coopPills">
+              <button class="pill active" data-coop="all">전체 1장 (기본)</button>
+              <button class="pill" data-coop="yb">🤝 YB 카드 (PART A)</button>
+              <button class="pill" data-coop="yn">🤝 YN 카드 (PART B)</button>
+            </div>
+            <p class="helper-tip" id="coopHelp" style="margin:6px 0 0;">
+              협동 모드를 켜면 YB와 YN에게 서로 다른 단서(예: 글자판 vs 거울판, BOARD A vs B, 힌트 1~2 vs 3~5)가 담긴 2장의 카드로 분할됩니다.
+            </p>
           </div>
         </div>
 
@@ -357,7 +374,11 @@
           <div class="canvas-frame">
             <canvas id="cardCanvas" width="1080" height="1500"></canvas>
           </div>
-          <div class="btn-row" style="margin-top:12px;">
+          <div class="btn-row" id="coopShareRow" style="margin-top:12px; display:none;">
+            <button class="btn btn-whatsapp" id="btnShareCoopYB" style="flex:1;">🤝 YB 카드(A) 왓츠앱 공유</button>
+            <button class="btn btn-whatsapp" id="btnShareCoopYN" style="flex:1;">🤝 YN 카드(B) 왓츠앱 공유</button>
+          </div>
+          <div class="btn-row" style="margin-top:10px;">
             <button class="btn btn-whatsapp" id="btnShareWhatsAppPngPreview" style="flex:1;">왓츠앱으로 PNG 카드 공유</button>
             <button class="btn btn-primary" id="btnDownloadPngPreview">PNG 저장</button>
           </div>
@@ -494,9 +515,11 @@ const PIXEL_FONT = {
 let state = loadState();
 let currentTheme = 'gold';
 let currentVisual = 'geometry';
+let currentCoop = 'all';
 let currentHints = [];
 let customImgObj = null;
 let xorSeed = 42;
+let lockSeed = 7;
 
 function loadState() {
   try {
@@ -548,6 +571,48 @@ function syncExternalEpisodes() {
   if (target) loadEpisodeIntoEditor(target);
 }
 
+function parseLockCode(raw) {
+  const digits = String(raw || '').replace(/[^0-9]/g, '');
+  const uniq = [];
+  for (const ch of digits) {
+    if (!uniq.includes(ch)) uniq.push(ch);
+    if (uniq.length === 3) break;
+  }
+  const fallback = ['7', '2', '9', '4', '8', '1', '5', '3', '6', '0'];
+  for (const d of fallback) {
+    if (uniq.length === 3) break;
+    if (!uniq.includes(d)) uniq.push(d);
+  }
+  return uniq;
+}
+
+function buildLockClues(digits) {
+  const [A, B, C] = digits;
+  const pool = ['0','1','2','3','4','5','6','7','8','9'].filter(d => !digits.includes(d));
+  let s = lockSeed + Number(A) * 31 + Number(B) * 17 + Number(C) * 13;
+  const rand = () => { s = (s * 1664525 + 1013904223) % 4294967296; return (s >>> 0) / 4294967296; };
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const [d1, d2, d3, d4, d5, d6] = pool;
+  return [
+    { code: [A, d1, d2], text: '숫자 1개 맞음 · 위치도 맞음', badge: '1S 0B', color: '#45d9a5' },
+    { code: [d3, A, d4], text: '숫자 1개 맞음 · 위치는 틀림', badge: '0S 1B', color: '#f4d25c' },
+    { code: [C, d5, B], text: '숫자 2개 맞음 · 위치 모두 틀림', badge: '0S 2B', color: '#56ccf2' },
+    { code: [d1, d3, d5], text: '맞는 숫자 없음 (모두 제외)', badge: 'OUT', color: '#f26680' },
+    { code: [d4, C, d6], text: '숫자 1개 맞음 · 위치는 틀림', badge: '0S 1B', color: '#f4d25c' }
+  ];
+}
+
+function setCoopMode(mode) {
+  currentCoop = mode || 'all';
+  document.querySelectorAll('#coopPills .pill').forEach(p => p.classList.toggle('active', p.dataset.coop === currentCoop));
+  const coopRow = document.getElementById('coopShareRow');
+  if (coopRow) coopRow.style.display = currentCoop === 'all' ? 'none' : 'flex';
+  renderCard();
+}
+
 function setVisualMode(mode) {
   currentVisual = mode || 'none';
   document.querySelectorAll('#visualPills .pill').forEach(p => p.classList.toggle('active', p.dataset.visual === currentVisual));
@@ -555,19 +620,37 @@ function setVisualMode(mode) {
   const imgBox = document.getElementById('visualImageBox');
   const label = document.getElementById('visualWordLabel');
   const help = document.getElementById('visualHelp');
+  const input = document.getElementById('inVisualWord');
 
-  wordBox.style.display = (currentVisual === 'geometry' || currentVisual === 'clock' || currentVisual === 'xor') ? 'block' : 'none';
+  const needsInput = ['geometry', 'clock', 'xor', 'binary', 'laser', 'lock'].includes(currentVisual);
+  wordBox.style.display = needsInput ? 'block' : 'none';
   imgBox.style.display = (currentVisual === 'image') ? 'block' : 'none';
 
   if (currentVisual === 'geometry') {
     label.textContent = '도형 암호화할 영문 장소명 (최대 10글자, 예: GLORIA, CAFE)';
+    input.placeholder = '영문 단어 입력 (A~Z)';
     help.textContent = '도형의 변의 개수(▲=3, ■=4, ⬟=5, ⬢=6)로 알파벳을 자동 암호화해 그려줍니다.';
   } else if (currentVisual === 'clock') {
     label.textContent = '24시 시계로 만들 영문 장소명 (최대 8글자, 예: GLORIA, PARK)';
+    input.placeholder = '영문 단어 입력 (A~Z)';
     help.textContent = '낮(☀️ 1~12시)과 밤(🌙 13~24시) 아날로그 시계로 영문 장소명을 자동 변환합니다.';
   } else if (currentVisual === 'xor') {
     label.textContent = '5×5 타일 겹치기(XOR)로 숨길 알파벳 또는 숫자 1글자 (예: G, A, 7)';
-    help.textContent = '두 타일 보드를 겹쳐 서로 다른 색만 남기면 입력한 글자가 나타납니다.';
+    input.placeholder = '알파벳 또는 숫자 1글자';
+    help.textContent = '두 타일 보드를 겹쳐 서로 다른 색만 남기면 입력한 글자가 나타납니다. (협동 모드 시 BOARD A / B 분리!)';
+  } else if (currentVisual === 'binary') {
+    label.textContent = '💡 2진수 전구로 암호화할 영문 단어 (최대 8글자, 예: GLORIA, HOME)';
+    input.placeholder = '영문 단어 입력 (A~Z)';
+    help.textContent = '5개 전구(16-8-4-2-1)의 켜짐/꺼짐으로 알파벳(A=1~Z=26)을 암호화합니다.';
+  } else if (currentVisual === 'laser') {
+    label.textContent = '🔎 거울 레이저 보드에 숨길 영문 단어 (3~6글자, 예: GLORIA, CAFE)';
+    input.placeholder = '3~6글자 영문 단어 (A~Z)';
+    help.textContent = '5×5 격자 속 거울(/, \\) 반사 경로를 따라가며 글자를 모으면 정답! (협동 모드 시 글자판 vs 거울판 분리!)';
+  } else if (currentVisual === 'lock') {
+    label.textContent = '🔐 금고 비밀번호 3자리 숫자 (서로 다른 숫자 3개, 예: 729, 481)';
+    input.placeholder = '서로 다른 숫자 3개 (예: 729)';
+    if (!/^\d{3}$/.test(input.value.trim())) input.value = '729';
+    help.textContent = '거짓말 없는 순수 논리 단서 5개로 단 하나의 3자리 비밀번호를 추리합니다.';
   }
   renderCard();
 }
@@ -592,7 +675,7 @@ function loadEpisodeIntoEditor(item) {
 // Instant Visual Puzzle Generator!
 document.getElementById('btnGenVisual').addEventListener('click', () => {
   const raw = (document.getElementById('inVisualWord').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!raw) { showToast('영문 단어(A~Z)를 입력해 주세요.'); return; }
+  if (!raw && currentVisual !== 'lock') { showToast('영문 단어(A~Z)를 입력해 주세요.'); return; }
 
   if (currentVisual === 'geometry') {
     const word = raw.replace(/[^A-Z]/g, '').slice(0, 10);
@@ -647,10 +730,72 @@ document.getElementById('btnGenVisual').addEventListener('click', () => {
     currentHints = [
       '1단계 힌트: 두 보드의 같은 위치 칸을 비교해 봐. 한쪽만 골드이고 다른 쪽은 비어 있을 때만 빛나!',
       '2단계 힌트: 맨 윗줄 5칸부터 하나씩 겹쳐서 종이에 그려 보면 모양이 확 드러나.',
-      `3단계 힌트: 완성된 글자는 알파벳/숫자 1글자야! 힌트를 더 원하면 아빠에게 말해 봐.`
+      '3단계 힌트: 완성된 글자는 알파벳/숫자 1글자야! 힌트를 더 원하면 아빠에게 말해 봐.'
     ];
     renderHints(); renderCard();
     showToast(`'${ch}' XOR 타일 퍼즐 생성 완료!`);
+  } else if (currentVisual === 'binary') {
+    const word = raw.replace(/[^A-Z]/g, '').slice(0, 8);
+    if (!word) { showToast('알파벳(A~Z)만 입력해 주세요.'); return; }
+    document.getElementById('inVisualWord').value = word;
+    document.getElementById('inTitle').value = '2진수 전구 암호 해독';
+    document.getElementById('inBody').value =
+`**미션 안내**
+전구 5개는 각각 고유한 숫자를 가지고 있습니다.
+위 CLUE 2개를 보고 각 자리 전구의 값을 알아낸 뒤, **켜진 전구의 합**을 알파벳(A=1~Z=26)으로 바꾸세요!
+
+정답 ${word.length}글자를 해독해 아빠에게 오세요!`;
+    document.getElementById('inSecretAnswer').value = `${word} (2진수 전구 16-8-4-2-1)`;
+    currentHints = [
+      '1단계 힌트: 컴퓨터가 쓰는 2진수야! 오른쪽 끝 전구부터 왼쪽으로 갈수록 값이 2배씩 커져.',
+      '2단계 힌트: 왼쪽부터 전구 5개의 값은 [16 · 8 · 4 · 2 · 1]이야. 켜진(노란색) 전구 숫자만 더해 봐!',
+      `3단계 힌트: 첫 두 글자는 [${word.slice(0, 2)}]야! 나머지 전구 줄도 16-8-4-2-1로 더해 알파벳으로 바꿔 봐.`
+    ];
+    renderHints(); renderCard();
+    showToast(`'${word}' 2진수 전구 퍼즐 생성 완료!`);
+  } else if (currentVisual === 'laser') {
+    const word = raw.replace(/[^A-Z]/g, '').slice(0, 6);
+    if (word.length < 2) { showToast('2~6글자 영문 단어를 입력해 주세요.'); return; }
+    document.getElementById('inVisualWord').value = word;
+    document.getElementById('inTitle').value = '거울 레이저 경로 추적';
+    document.getElementById('inBody').value =
+`**미션 안내**
+왼쪽 위 **▶ 입구**에서 발사된 레이저가 **🎯 목표**에 도달할 때까지의 경로를 추적하세요!
+• 거울(**/** 또는 **\\**)을 만나면 빛이 90°로 반사됩니다.
+• 레이저가 지나가는 글자만 순서대로 모으면 오늘의 장소(${word.length}글자)가 됩니다! (함정 글자 주의)`;
+    document.getElementById('inSecretAnswer').value = `${word} (5×5 거울 레이저 경로)`;
+    currentHints = [
+      '1단계 힌트: 레이저는 맨 윗줄 왼쪽(▶)에서 오른쪽으로 직진해. 첫 거울(\\)을 만나면 아래로 꺾여!',
+      '2단계 힌트: 가운데 몰려 있는 글자 중에는 레이저가 안 닿는 함정 글자가 섞여 있어. 손가락으로 빛을 따라가 봐.',
+      `3단계 힌트: 레이저가 만나는 첫 두 글자는 [${word.slice(0, 2)}]야! 마지막 🎯까지 꺾이는 방향만 잘 따라가 봐.`
+    ];
+    renderHints(); renderCard();
+    showToast(`'${word}' 거울 레이저 보드 생성 완료!`);
+  } else if (currentVisual === 'lock') {
+    let digits = parseLockCode(raw);
+    if (raw.replace(/[^0-9]/g, '').length < 3) {
+      const all = ['0','1','2','3','4','5','6','7','8','9'];
+      for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+      digits = all.slice(0, 3);
+    }
+    const pin = digits.join('');
+    lockSeed = Math.floor(Math.random() * 10000);
+    document.getElementById('inVisualWord').value = pin;
+    document.getElementById('inTitle').value = '시크릿 금고 비밀번호 추리';
+    document.getElementById('inBody').value =
+`**미션 안내**
+서로 다른 숫자 3개로 이루어진 아빠 금고의 비밀번호를 추리하세요!
+아래 **5개의 논리 단서**를 모두 만족하는 비밀번호는 세상에 **단 1개**뿐입니다.
+
+비밀번호 3자리를 알아내 아빠에게 외치세요!`;
+    document.getElementById('inSecretAnswer').value = `${pin} (금고 비밀번호 추리)`;
+    currentHints = [
+      '1단계 힌트: 먼저 [OUT (맞는 숫자 없음)] 단서에 나온 숫자 3개를 다른 모든 단서에서 지워 봐!',
+      `2단계 힌트: 3번 단서에서 2개 숫자가 살아남고, 5번 단서와 합치면 마지막 자리 숫자가 [${digits[2]}]라는 게 바로 나와!`,
+      `3단계 힌트: 첫 번째 자리는 [${digits[0]}], 마지막 자리는 [${digits[2]}]야. 가운데 숫자 하나만 찾으면 끝!`
+    ];
+    renderHints(); renderCard();
+    showToast(`비밀번호 '${pin}' 금고 추리 퍼즐 생성 완료!`);
   }
 });
 
@@ -711,6 +856,10 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 
 document.querySelectorAll('#visualPills .pill').forEach(p => {
   p.addEventListener('click', () => setVisualMode(p.dataset.visual));
+});
+
+document.querySelectorAll('#coopPills .pill').forEach(p => {
+  p.addEventListener('click', () => setCoopMode(p.dataset.coop));
 });
 
 document.querySelectorAll('#themePills .pill').forEach(pill => {
@@ -844,6 +993,35 @@ function drawFormulaTokens(tokens, cx, cy, radius) {
   });
 }
 
+function drawNeonBulb(cx, cy, r, lit) {
+  ctx.save();
+  if (lit) {
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r * 1.65);
+    g.addColorStop(0, 'rgba(255, 232, 128, 0.95)');
+    g.addColorStop(0.55, 'rgba(244, 196, 48, 0.45)');
+    g.addColorStop(1, 'rgba(244, 196, 48, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 1.65, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffe566'; ctx.fill();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff6c2'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx - r * 0.25, cy - r * 0.25, r * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBinaryRow(val, startX, cy, r, step) {
+  for (let b = 4; b >= 0; b--) {
+    const lit = ((val >> b) & 1) === 1;
+    drawNeonBulb(startX + (4 - b) * step, cy, r, lit);
+  }
+}
+
 function measureVisualBlockHeight(W) {
   if (currentVisual === 'none') return 0;
   if (currentVisual === 'image') {
@@ -852,8 +1030,9 @@ function measureVisualBlockHeight(W) {
     const ratio = customImgObj.height / customImgObj.width;
     return Math.min(540, Math.max(220, Math.round(maxW * ratio))) + 44;
   }
-  if (currentVisual === 'geometry') {
-    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'GLORIA';
+  if (currentVisual === 'geometry' || currentVisual === 'binary') {
+    const maxLen = currentVisual === 'binary' ? 8 : 10;
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, maxLen) || 'GLORIA';
     const rows = Math.ceil(word.length / 2);
     return 145 + rows * 92 + 30;
   }
@@ -864,6 +1043,8 @@ function measureVisualBlockHeight(W) {
     return 60 + rows * 215 + 24;
   }
   if (currentVisual === 'xor') return 410;
+  if (currentVisual === 'laser') return 585;
+  if (currentVisual === 'lock') return 565;
   return 0;
 }
 
@@ -887,39 +1068,261 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
 
   if (currentVisual === 'geometry') {
     const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 10) || 'GLORIA';
-    // Top Clue Bar: ▲ + ▲ = F   |   ■ × ⬟ = T
     ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
     ctx.font = `800 22px ${FF}`;
-    ctx.fillText('CLUE · 두 식의 규칙을 찾으세요', padX + blockW / 2, topY + 38);
+    ctx.fillText(currentCoop === 'all' ? 'CLUE · 두 식의 규칙을 찾으세요' : `🤝 ${currentCoop.toUpperCase()} 전용 단서 · 짝꿍 카드와 합치세요`, padX + blockW / 2, topY + 38);
 
     const clueY = topY + 86;
-    drawRoundedRect(padX + 34, clueY - 32, blockW / 2 - 48, 64, 12);
+    const boxHalfW = blockW / 2 - 48;
+    drawRoundedRect(padX + 34, clueY - 32, boxHalfW, 64, 12);
     ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
-    drawFormulaTokens([3, '+', 3, '=', 'F'], padX + 34 + (blockW / 2 - 48) / 2, clueY, 18);
+    if (currentCoop === 'yn') {
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = `700 20px ${FF}`;
+      ctx.fillText('🔒 YB 카드에서 확인', padX + 34 + boxHalfW / 2, clueY + 7);
+    } else {
+      drawFormulaTokens([3, '+', 3, '=', 'F'], padX + 34 + boxHalfW / 2, clueY, 18);
+    }
 
-    drawRoundedRect(padX + blockW / 2 + 14, clueY - 32, blockW / 2 - 48, 64, 12);
+    drawRoundedRect(padX + blockW / 2 + 14, clueY - 32, boxHalfW, 64, 12);
     ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
-    drawFormulaTokens([4, '×', 5, '=', 'T'], padX + blockW / 2 + 14 + (blockW / 2 - 48) / 2, clueY, 18);
+    if (currentCoop === 'yb') {
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = `700 20px ${FF}`;
+      ctx.fillText('🔒 YN 카드에서 확인', padX + blockW / 2 + 14 + boxHalfW / 2, clueY + 7);
+    } else {
+      drawFormulaTokens([4, '×', 5, '=', 'T'], padX + blockW / 2 + 14 + boxHalfW / 2, clueY, 18);
+    }
 
-    // Code cards (2 columns)
     const startY = topY + 148;
     const colW = (blockW - 92) / 2;
     Array.from(word).forEach((ch, idx) => {
       const col = idx % 2, row = Math.floor(idx / 2);
       const bx = padX + 34 + col * (colW + 24);
       const by = startY + row * 92;
+      const hidden = (currentCoop === 'yb' && idx % 2 === 1) || (currentCoop === 'yn' && idx % 2 === 0);
       drawRoundedRect(bx, by, colW, 76, 14);
-      ctx.fillStyle = 'rgba(212, 175, 55, 0.08)'; ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = hidden ? 'rgba(255,255,255,0.03)' : 'rgba(212, 175, 55, 0.08)'; ctx.fill();
+      ctx.strokeStyle = hidden ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1.5; ctx.stroke();
 
-      // Index badge
-      ctx.textAlign = 'left'; ctx.fillStyle = T.accentLight;
+      ctx.textAlign = 'left'; ctx.fillStyle = hidden ? 'rgba(255,255,255,0.35)' : T.accentLight;
       ctx.font = `900 24px 'SF Mono', Menlo, monospace`;
       ctx.fillText(`#${idx + 1}`, bx + 18, by + 46);
 
-      const formula = GEO_FORMULAS[ch] || [3];
-      const rad = formula.length >= 5 ? 16 : 20;
-      drawFormulaTokens(formula, bx + colW / 2 + 20, by + 38, rad);
+      if (hidden) {
+        ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.38)'; ctx.font = `700 21px ${FF}`;
+        ctx.fillText(`🔒 ${currentCoop === 'yb' ? 'YN' : 'YB'} 카드에 있음`, bx + colW / 2 + 18, by + 46);
+      } else {
+        const formula = GEO_FORMULAS[ch] || [3];
+        const rad = formula.length >= 5 ? 16 : 20;
+        drawFormulaTokens(formula, bx + colW / 2 + 20, by + 38, rad);
+      }
+    });
+    return;
+  }
+
+  if (currentVisual === 'binary') {
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8) || 'GLORIA';
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `800 22px ${FF}`;
+    ctx.fillText(currentCoop === 'all' ? 'BINARY BULB CIPHER · 켜진 전구 규칙을 찾으세요' : `🤝 ${currentCoop.toUpperCase()} 전용 전구 보드 · 짝꿍과 합치세요`, padX + blockW / 2, topY + 38);
+
+    const clueY = topY + 86;
+    const boxHalfW = blockW / 2 - 48;
+    drawRoundedRect(padX + 34, clueY - 32, boxHalfW, 64, 12);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
+    if (currentCoop === 'yn') {
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = `700 20px ${FF}`;
+      ctx.fillText('🔒 CLUE 1 (YB 카드)', padX + 34 + boxHalfW / 2, clueY + 7);
+    } else {
+      drawBinaryRow(3, padX + 74, clueY, 13, 36);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#f3f1ea'; ctx.font = `900 24px ${FF}`;
+      ctx.fillText('= C (3)', padX + 260, clueY + 8);
+    }
+    drawRoundedRect(padX + blockW / 2 + 14, clueY - 32, boxHalfW, 64, 12);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
+    if (currentCoop === 'yb') {
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = `700 20px ${FF}`;
+      ctx.fillText('🔒 CLUE 2 (YN 카드)', padX + blockW / 2 + 14 + boxHalfW / 2, clueY + 7);
+    } else {
+      drawBinaryRow(17, padX + blockW / 2 + 54, clueY, 13, 36);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#f3f1ea'; ctx.font = `900 24px ${FF}`;
+      ctx.fillText('= Q (17)', padX + blockW / 2 + 238, clueY + 8);
+    }
+
+    const startY = topY + 148;
+    const colW = (blockW - 92) / 2;
+    Array.from(word).forEach((ch, idx) => {
+      const col = idx % 2, row = Math.floor(idx / 2);
+      const bx = padX + 34 + col * (colW + 24);
+      const by = startY + row * 92;
+      const hidden = (currentCoop === 'yb' && idx % 2 === 1) || (currentCoop === 'yn' && idx % 2 === 0);
+      drawRoundedRect(bx, by, colW, 76, 14);
+      ctx.fillStyle = hidden ? 'rgba(255,255,255,0.03)' : 'rgba(212, 175, 55, 0.08)'; ctx.fill();
+      ctx.strokeStyle = hidden ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1.5; ctx.stroke();
+
+      ctx.textAlign = 'left'; ctx.fillStyle = hidden ? 'rgba(255,255,255,0.35)' : T.accentLight;
+      ctx.font = `900 24px 'SF Mono', Menlo, monospace`;
+      ctx.fillText(`#${idx + 1}`, bx + 18, by + 46);
+
+      if (hidden) {
+        ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.38)'; ctx.font = `700 21px ${FF}`;
+        ctx.fillText(`🔒 ${currentCoop === 'yb' ? 'YN' : 'YB'} 카드에 있음`, bx + colW / 2 + 18, by + 46);
+      } else {
+        const val = ch.charCodeAt(0) - 64;
+        drawBinaryRow(val, bx + 114, by + 38, 17, 56);
+      }
+    });
+    return;
+  }
+
+  if (currentVisual === 'laser') {
+    const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'GLORIA';
+    const headerText = currentCoop === 'yb'
+      ? '🤝 YB 전용 (글자판) · YN의 거울판과 합쳐 경로를 찾으세요'
+      : currentCoop === 'yn'
+        ? '🤝 YN 전용 (거울판) · YB의 글자판과 합쳐 경로를 찾으세요'
+        : '5×5 MIRROR LASER · ▶에서 🎯까지 반사 경로의 글자를 모으세요';
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `800 21px ${FF}`;
+    ctx.fillText(headerText, padX + blockW / 2, topY + 38);
+
+    const mirrors = { '0,4': '\\', '4,4': '/', '4,0': '\\', '1,0': '/', '1,3': '\\' };
+    const letterSlots = [[0,1], [2,4], [4,2], [2,0], [1,1], [2,3]];
+    const offPathSlots = [[2,1], [2,2], [3,1], [3,2]];
+    const decoyPool = 'KMXSPDTWVBZ'.split('').filter(c => !word.includes(c));
+    const letterMap = {};
+    Array.from(word).forEach((ch, i) => {
+      if (letterSlots[i]) letterMap[`${letterSlots[i][0]},${letterSlots[i][1]}`] = ch;
+    });
+    offPathSlots.forEach(([r, c], i) => {
+      letterMap[`${r},${c}`] = decoyPool[i % decoyPool.length] || 'X';
+    });
+
+    const cell = 84, gap = 10;
+    const gridSize = cell * 5 + gap * 4;
+    const gx = padX + (blockW - gridSize) / 2 + 18;
+    const gy = topY + 76;
+
+    ctx.save();
+    ctx.fillStyle = '#ff5268';
+    ctx.font = `900 32px ${FF}`;
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText('▶', gx - 16, gy + cell / 2);
+    ctx.font = `800 18px ${FF}`;
+    ctx.fillStyle = '#ff9ca7';
+    ctx.fillText('IN', gx - 16, gy + cell / 2 + 28);
+    ctx.restore();
+
+    const showLetters = currentCoop !== 'yn';
+    const showMirrors = currentCoop !== 'yb';
+
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const key = `${r},${c}`;
+        const x = gx + c * (cell + gap), y = gy + r * (cell + gap);
+        const isTarget = (r === 3 && c === 3);
+        const mir = mirrors[key];
+        const ltr = letterMap[key];
+
+        drawRoundedRect(x, y, cell, cell, 12);
+        if (isTarget) {
+          ctx.fillStyle = 'rgba(255, 82, 104, 0.22)'; ctx.fill();
+          ctx.strokeStyle = '#ff5268'; ctx.lineWidth = 2.5; ctx.stroke();
+        } else if (mir && showMirrors) {
+          ctx.fillStyle = 'rgba(86, 204, 242, 0.14)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(86, 204, 242, 0.55)'; ctx.lineWidth = 2; ctx.stroke();
+        } else if (ltr && showLetters) {
+          ctx.fillStyle = 'rgba(212, 175, 55, 0.13)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(212, 175, 55, 0.42)'; ctx.lineWidth = 1.8; ctx.stroke();
+        } else {
+          ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+
+        if (isTarget) {
+          ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.font = `900 38px ${FF}`; ctx.fillStyle = '#ff7b8b';
+          ctx.fillText('🎯', x + cell / 2, y + cell / 2 + 2);
+          ctx.restore();
+        } else if (mir && showMirrors) {
+          ctx.save();
+          ctx.strokeStyle = '#67e8f9'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+          ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 12;
+          ctx.beginPath();
+          if (mir === '/') {
+            ctx.moveTo(x + 20, y + cell - 20); ctx.lineTo(x + cell - 20, y + 20);
+          } else {
+            ctx.moveTo(x + 20, y + 20); ctx.lineTo(x + cell - 20, y + cell - 20);
+          }
+          ctx.stroke();
+          ctx.restore();
+        } else if (ltr && showLetters) {
+          ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.font = `900 40px 'SF Mono', Menlo, monospace`; ctx.fillStyle = '#fff5cc';
+          ctx.fillText(ltr, x + cell / 2, y + cell / 2 + 2);
+          ctx.restore();
+        }
+      }
+    }
+    return;
+  }
+
+  if (currentVisual === 'lock') {
+    const digits = parseLockCode(document.getElementById('inVisualWord').value);
+    const clues = buildLockClues(digits);
+    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+    ctx.font = `800 22px ${FF}`;
+    ctx.fillText(currentCoop === 'all' ? 'SECRET SAFE LOCK · 5개 단서로 3자리 비밀번호 추리' : `🤝 ${currentCoop.toUpperCase()} 전용 금고 단서 · 짝꿍 단서와 합치세요`, padX + blockW / 2, topY + 38);
+
+    const dialY = topY + 62;
+    const dialW = 76, dialH = 68, dialGap = 18;
+    const totalDialW = dialW * 3 + dialGap * 2;
+    const dialStartX = padX + (blockW - totalDialW) / 2;
+    for (let i = 0; i < 3; i++) {
+      const dx = dialStartX + i * (dialW + dialGap);
+      drawRoundedRect(dx, dialY, dialW, dialH, 14);
+      ctx.fillStyle = 'rgba(212, 175, 55, 0.14)'; ctx.fill();
+      ctx.strokeStyle = T.accent; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+      ctx.font = `900 38px 'SF Mono', Menlo, monospace`;
+      ctx.fillText('?', dx + dialW / 2, dialY + 47);
+    }
+
+    const listTop = topY + 154;
+    clues.forEach((cl, idx) => {
+      const rowY = listTop + idx * 78;
+      const hidden = (currentCoop === 'yb' && idx >= 2) || (currentCoop === 'yn' && idx < 2);
+      drawRoundedRect(padX + 34, rowY, blockW - 68, 66, 14);
+      ctx.fillStyle = hidden ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.05)'; ctx.fill();
+      ctx.strokeStyle = hidden ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1.5; ctx.stroke();
+
+      ctx.textAlign = 'left'; ctx.fillStyle = hidden ? 'rgba(255,255,255,0.35)' : T.accentLight;
+      ctx.font = `900 22px 'SF Mono', Menlo, monospace`;
+      ctx.fillText(`#${idx + 1}`, padX + 54, rowY + 41);
+
+      if (hidden) {
+        ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = `700 22px ${FF}`;
+        ctx.fillText(`🔒 ${currentCoop === 'yb' ? 'YN' : 'YB'} 카드에서 확인하세요`, padX + blockW / 2 + 12, rowY + 41);
+      } else {
+        cl.code.forEach((d, di) => {
+          const bx = padX + 112 + di * 56;
+          drawRoundedRect(bx, rowY + 11, 46, 44, 10);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.95)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(212, 175, 55, 0.45)'; ctx.lineWidth = 1.5; ctx.stroke();
+          ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff';
+          ctx.font = `900 27px 'SF Mono', Menlo, monospace`;
+          ctx.fillText(d, bx + 23, rowY + 42);
+        });
+        drawRoundedRect(padX + 298, rowY + 14, 96, 38, 10);
+        ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fill();
+        ctx.strokeStyle = cl.color; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.textAlign = 'center'; ctx.fillStyle = cl.color;
+        ctx.font = `900 20px 'SF Mono', Menlo, monospace`;
+        ctx.fillText(cl.badge, padX + 346, rowY + 40);
+
+        ctx.textAlign = 'left'; ctx.fillStyle = '#ece9df';
+        ctx.font = `700 23px ${FF}`;
+        ctx.fillText(cl.text, padX + 412, rowY + 41);
+      }
     });
     return;
   }
@@ -928,12 +1331,12 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
     const word = (document.getElementById('inVisualWord').value || 'GLORIA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8) || 'GLORIA';
     ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
     ctx.font = `800 22px ${FF}`;
-    ctx.fillText('24H CLOCK CIPHER · 순서대로 해독하세요', padX + blockW / 2, topY + 38);
+    ctx.fillText(currentCoop === 'all' ? '24H CLOCK CIPHER · 순서대로 해독하세요' : `🤝 ${currentCoop.toUpperCase()} 전용 시계 · 짝꿍 시계와 합치세요`, padX + blockW / 2, topY + 38);
 
     const cols = word.length <= 4 ? word.length : Math.ceil(word.length / 2);
     const cellW = (blockW - 60) / cols;
     Array.from(word).forEach((ch, idx) => {
-      const val = ch.charCodeAt(0) - 64; // 1~26
+      const val = ch.charCodeAt(0) - 64;
       let badge = '☀️ AM', hour = val, ringColor = '#f4d25c';
       if (val > 24) { badge = '★ +24'; hour = val - 24; ringColor = '#c084fc'; }
       else if (val > 12) { badge = '🌙 PM'; hour = val - 12; ringColor = '#56ccf2'; }
@@ -942,14 +1345,23 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
       const cx = padX + 30 + col * cellW + cellW / 2;
       const cy = topY + 136 + row * 215;
       const r = 64;
+      const hidden = (currentCoop === 'yb' && idx % 2 === 1) || (currentCoop === 'yn' && idx % 2 === 0);
 
-      // Clock face
       ctx.save();
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#0e1528'; ctx.fill();
-      ctx.lineWidth = 4; ctx.strokeStyle = ringColor; ctx.stroke();
+      ctx.fillStyle = hidden ? 'rgba(255,255,255,0.03)' : '#0e1528'; ctx.fill();
+      ctx.lineWidth = 4; ctx.strokeStyle = hidden ? 'rgba(255,255,255,0.16)' : ringColor; ctx.stroke();
 
-      // 12 ticks
+      if (hidden) {
+        ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.4)';
+        ctx.font = `900 32px ${FF}`;
+        ctx.fillText('🔒', cx, cy + 12);
+        ctx.font = `800 20px ${FF}`;
+        ctx.fillText(`#${idx + 1} ${currentCoop === 'yb' ? 'YN' : 'YB'}`, cx, cy + r + 32);
+        ctx.restore();
+        return;
+      }
+
       for (let t = 0; t < 12; t++) {
         const a = (t * Math.PI) / 6 - Math.PI / 2;
         const inner = t % 3 === 0 ? r - 13 : r - 8;
@@ -960,11 +1372,9 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
         ctx.lineWidth = t % 3 === 0 ? 3 : 1.5; ctx.stroke();
       }
 
-      // Minute hand (12 o'clock)
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - r + 16);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
 
-      // Hour hand
       const ha = ((hour % 12) * Math.PI) / 6 - Math.PI / 2;
       ctx.beginPath(); ctx.moveTo(cx, cy);
       ctx.lineTo(cx + (r - 24) * Math.cos(ha), cy + (r - 24) * Math.sin(ha));
@@ -973,7 +1383,6 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
       ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff'; ctx.fill();
 
-      // Label underneath
       ctx.textAlign = 'center'; ctx.fillStyle = ringColor;
       ctx.font = `800 22px ${FF}`;
       ctx.fillText(`#${idx + 1}  ${badge}`, cx, cy + r + 32);
@@ -986,7 +1395,6 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
     const ch = ((document.getElementById('inVisualWord').value || 'G').toUpperCase().replace(/[^A-Z0-9]/g, '')[0]) || 'G';
     const target = PIXEL_FONT[ch] || PIXEL_FONT.G;
 
-    // Deterministic pseudo-random Board A so preview doesn't flicker on typing
     let s = xorSeed + ch.charCodeAt(0) * 131;
     const rand = () => { s = (s * 1664525 + 1013904223) % 4294967296; return (s >>> 0) / 4294967296; };
 
@@ -997,13 +1405,18 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
         const a = rand() > 0.5 ? 1 : 0;
         const t = target[r][c] === '1' ? 1 : 0;
         boardA[r][c] = a;
-        boardB[r][c] = a ^ t; // A XOR B === target!
+        boardB[r][c] = a ^ t;
       }
     }
 
     ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
     ctx.font = `800 22px ${FF}`;
-    ctx.fillText('5×5 XOR OVERLAY · 서로 다른 칸만 남기세요', padX + blockW / 2, topY + 38);
+    const xorTitle = currentCoop === 'yb'
+      ? '🤝 YB 전용 BOARD A · YN의 BOARD B와 겹치세요!'
+      : currentCoop === 'yn'
+        ? '🤝 YN 전용 BOARD B · YB의 BOARD A와 겹치세요!'
+        : '5×5 XOR OVERLAY · 서로 다른 칸만 남기세요';
+    ctx.fillText(xorTitle, padX + blockW / 2, topY + 38);
 
     const drawGrid = (grid, gx, gy, label) => {
       const cell = 54, gap = 6;
@@ -1025,17 +1438,21 @@ function drawVisualBlock(T, padX, topY, blockW, blockH) {
       }
     };
 
-    const gridW = 54 * 5 + 6 * 4; // 294
-    const leftX = padX + (blockW / 2 - gridW) / 2 - 12;
-    const rightX = padX + blockW / 2 + (blockW / 2 - gridW) / 2 + 12;
+    const gridW = 54 * 5 + 6 * 4;
     const gy = topY + 86;
-    drawGrid(boardA, leftX, gy, 'BOARD A');
-    drawGrid(boardB, rightX, gy, 'BOARD B');
-
-    // Center XOR symbol
-    ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
-    ctx.font = `900 44px ${FF}`;
-    ctx.fillText('⊕', padX + blockW / 2, gy + gridW / 2 + 14);
+    if (currentCoop === 'yb') {
+      drawGrid(boardA, padX + (blockW - gridW) / 2, gy, 'BOARD A (YB)');
+    } else if (currentCoop === 'yn') {
+      drawGrid(boardB, padX + (blockW - gridW) / 2, gy, 'BOARD B (YN)');
+    } else {
+      const leftX = padX + (blockW / 2 - gridW) / 2 - 12;
+      const rightX = padX + blockW / 2 + (blockW / 2 - gridW) / 2 + 12;
+      drawGrid(boardA, leftX, gy, 'BOARD A');
+      drawGrid(boardB, rightX, gy, 'BOARD B');
+      ctx.textAlign = 'center'; ctx.fillStyle = T.accentLight;
+      ctx.font = `900 44px ${FF}`;
+      ctx.fillText('⊕', padX + blockW / 2, gy + gridW / 2 + 14);
+    }
   }
 }
 
@@ -1141,8 +1558,14 @@ function renderCard() {
   });
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = T.accent; ctx.font = `800 22px ${FF}`;
-  ctx.fillText(`◆  ${T.tag}  ·  ${ep}  ◆`, W / 2, 122);
+  ctx.fillStyle = currentCoop === 'yb' ? '#7dd3fc' : currentCoop === 'yn' ? '#8cf0cd' : T.accent;
+  ctx.font = `800 22px ${FF}`;
+  const topBanner = currentCoop === 'yb'
+    ? `🤝  협동 미션 · YB 전용 (PART A)  ·  ${ep}`
+    : currentCoop === 'yn'
+      ? `🤝  협동 미션 · YN 전용 (PART B)  ·  ${ep}`
+      : `◆  ${T.tag}  ·  ${ep}  ◆`;
+  ctx.fillText(topBanner, W / 2, 122);
 
   ctx.fillStyle = '#ffffff'; ctx.font = `900 50px ${FF}`;
   ctx.fillText(title, W / 2, 198);
@@ -1229,7 +1652,8 @@ function renderCard() {
 // Share / Download PNG
 function getCardFilename() {
   const ep = (document.getElementById('inEpisode').value.trim() || 'EP01').replace(/[^a-zA-Z0-9_-]/g, '');
-  return `appas_plan_${ep}.png`;
+  const suffix = currentCoop === 'all' ? '' : `_${currentCoop.toUpperCase()}`;
+  return `appas_plan_${ep}${suffix}.png`;
 }
 
 function downloadCardPng() {
@@ -1263,6 +1687,8 @@ async function shareCardPngToWhatsApp() {
 
 document.getElementById('btnShareWhatsAppPng').addEventListener('click', shareCardPngToWhatsApp);
 document.getElementById('btnShareWhatsAppPngPreview').addEventListener('click', shareCardPngToWhatsApp);
+document.getElementById('btnShareCoopYB').addEventListener('click', () => { setCoopMode('yb'); shareCardPngToWhatsApp(); });
+document.getElementById('btnShareCoopYN').addEventListener('click', () => { setCoopMode('yn'); shareCardPngToWhatsApp(); });
 document.getElementById('btnDownloadPng').addEventListener('click', downloadCardPng);
 document.getElementById('btnDownloadPngPreview').addEventListener('click', downloadCardPng);
 
