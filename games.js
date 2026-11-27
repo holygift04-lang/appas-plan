@@ -75,17 +75,45 @@
   }
 
   // =========================================================================
-  // GAME 1: 데블스 인디언 포커 (서로 다른 폰 실시간 2인 대전 + VS AI)
+  // GAME 1: 데블스 인디언 포커 PRO (카지노 테이블 · 20장 덱 카운팅 · 실시간 블러핑 이모티콘)
   // =========================================================================
   function initPoker(root) {
+    const SUITS = ['♠', '♦', '♣', '♥'];
+    const EMOTES = ['😏 자신있어', '🤨 블러핑 아냐?', '🔥 올인 가자', '🥶 떨리네...'];
     let mode = 'online';
-    let chipsA = 15, chipsB = 15, pot = 0, cardA = 0, cardB = 0, round = 1;
-    let phase = 'lobby';
+    let chipsA = 20, chipsB = 20, pot = 0, round = 1;
+    let deck = [], usedCounts = {}; // 1~10 각 2장 = 20장 진짜 덱!
+    let cardA = { num: 0, suit: '♠' }, cardB = { num: 0, suit: '♦' };
+    let phase = 'lobby'; // 'lobby' | 'bet' | 'reveal' | 'gameover'
     let turn = 'A';
-    let betA = 0, betB = 0, lastMsg = '';
+    let betA = 0, betB = 0, lastMsg = '', winnerSide = '';
+    let emoteA = '', emoteB = '', showCounter = false;
     let peer = null, conn = null, myRole = null, roomCode = '', netStatus = '';
 
-    function drawCard() { return Math.floor(Math.random() * 10) + 1; }
+    function buildDeck() {
+      const d = [];
+      for (let n = 1; n <= 10; n++) {
+        d.push({ num: n, suit: SUITS[n % 2 === 0 ? 0 : 1] });
+        d.push({ num: n, suit: SUITS[n % 2 === 0 ? 2 : 3] });
+      }
+      for (let i = d.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [d[i], d[j]] = [d[j], d[i]];
+      }
+      usedCounts = {};
+      for (let n = 1; n <= 10; n++) usedCounts[n] = 0;
+      return d;
+    }
+
+    function drawFromDeck() {
+      if (deck.length < 2) deck = buildDeck();
+      return deck.pop();
+    }
+
+    function recordRevealed() {
+      if (cardA.num) usedCounts[cardA.num] = (usedCounts[cardA.num] || 0) + 1;
+      if (cardB.num) usedCounts[cardB.num] = (usedCounts[cardB.num] || 0) + 1;
+    }
 
     function cleanupPeer() {
       try { if (conn) conn.close(); } catch (e) {}
@@ -95,52 +123,82 @@
 
     function syncToGuest() {
       if (myRole === 'A' && conn && conn.open) {
-        conn.send({ type: 'sync', chipsA, chipsB, pot, cardA, cardB, round, phase, turn, betA, betB, lastMsg });
+        conn.send({
+          type: 'sync',
+          chipsA, chipsB, pot, cardA, cardB, round, phase, turn,
+          betA, betB, lastMsg, winnerSide, deckLeft: deck.length, usedCounts, emoteA, emoteB
+        });
       }
     }
 
     function hostStartRound() {
       if (chipsA <= 0 || chipsB <= 0) { phase = 'gameover'; syncToGuest(); render(); return; }
-      cardA = drawCard(); cardB = drawCard();
+      cardA = drawFromDeck(); cardB = drawFromDeck();
       chipsA -= 1; chipsB -= 1; pot = 2; betA = 1; betB = 1;
-      phase = 'bet'; turn = 'A'; lastMsg = '';
+      phase = 'bet'; turn = 'A'; lastMsg = '기본 베팅 1칩씩 완료! YB 선공입니다.'; winnerSide = '';
+      emoteA = ''; emoteB = '';
+      if (typeof playTone === 'function') playTone(480, 0.06, 'triangle', 0.12);
       syncToGuest(); render();
     }
 
     function hostHandleAction(who, action) {
       if (phase === 'reveal' && action === 'next') { hostStartRound(); return; }
-      if (phase === 'gameover' && action === 'restart') { chipsA = 15; chipsB = 15; round = 1; hostStartRound(); return; }
+      if (phase === 'gameover' && action === 'restart') {
+        chipsA = 20; chipsB = 20; round = 1; deck = buildDeck(); hostStartRound(); return;
+      }
       if (phase !== 'bet' || turn !== who) return;
 
       if (who === 'A') {
         if (action === 'fold') {
-          const pen = cardA === 10 ? Math.min(3, chipsA) : 0;
-          chipsA -= pen; chipsB += pot + pen;
-          lastMsg = pen ? `YB가 10을 들고 포기! 페널티(-${pen}) 포함 YN 승리` : `YB 포기! YN이 ${pot}칩 획득`;
+          const pen = cardA.num === 10 ? Math.min(4, chipsA) : 0;
+          chipsA -= pen; chipsB += pot + pen; winnerSide = 'B';
+          recordRevealed();
+          lastMsg = pen ? `💥 YB가 10을 들고 폴드! 페널티(-${pen}칩) 포함 YN 승리` : `YB 폴드! YN이 팟 ${pot}칩 획득`;
           phase = 'reveal'; round++;
         } else {
-          const add = action === 'allin' ? Math.min(3, chipsA) : Math.min(1, chipsA);
+          const add = action === 'allin' ? Math.min(chipsA, chipsB) : (action === 'raise2' ? Math.min(2, chipsA, chipsB) : (action === 'raise1' ? Math.min(1, chipsA, chipsB) : 0));
           chipsA -= add; pot += add; betA += add;
           turn = 'B';
-          lastMsg = `YB가 +${add}칩 베팅! YN 차례입니다.`;
+          lastMsg = add === 0 ? 'YB 체크(0칩). YN 차례입니다!' : (action === 'allin' ? `🔥 YB 올인(+${add}칩)! YN의 선택은?` : `YB +${add}칩 레이즈! YN 차례입니다.`);
+          if (typeof playTone === 'function') playTone(620, 0.07, 'sine', 0.13);
         }
       } else if (who === 'B') {
         if (action === 'fold') {
-          const pen = cardB === 10 ? Math.min(3, chipsB) : 0;
-          chipsB -= pen; chipsA += pot + pen;
-          lastMsg = pen ? `YN이 10을 들고 포기! 페널티(-${pen}) 포함 YB 승리` : `YN 포기! YB가 ${pot}칩 획득`;
+          const pen = cardB.num === 10 ? Math.min(4, chipsB) : 0;
+          chipsB -= pen; chipsA += pot + pen; winnerSide = 'A';
+          recordRevealed();
+          lastMsg = pen ? `💥 YN이 10을 들고 폴드! 페널티(-${pen}칩) 포함 YB 승리` : `YN 폴드! YB가 팟 ${pot}칩 획득`;
           phase = 'reveal'; round++;
         } else {
           const match = Math.min(Math.max(0, betA - betB), chipsB);
           chipsB -= match; pot += match;
+          recordRevealed();
           phase = 'reveal'; round++;
-          if (cardA > cardB) { chipsA += pot; lastMsg = `YB 승리! (YB ${cardA} vs YN ${cardB}) → +${pot}칩`; }
-          else if (cardB > cardA) { chipsB += pot; lastMsg = `YN 승리! (YB ${cardA} vs YN ${cardB}) → +${pot}칩`; }
-          else { chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); lastMsg = `무승부! (${cardA} vs ${cardB})`; }
+          if (cardA.num > cardB.num) {
+            chipsA += pot; winnerSide = 'A';
+            lastMsg = `🏆 YB 승리! (YB ${cardA.num} vs YN ${cardB.num}) → +${pot}칩`;
+          } else if (cardB.num > cardA.num) {
+            chipsB += pot; winnerSide = 'B';
+            lastMsg = `🏆 YN 승리! (YB ${cardA.num} vs YN ${cardB.num}) → +${pot}칩`;
+          } else {
+            chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); winnerSide = 'draw';
+            lastMsg = `🤝 무승부! (${cardA.num} vs ${cardB.num}) 팟을 반씩 나눕니다.`;
+          }
+          if (typeof playTone === 'function') playTone(840, 0.14, 'sine', 0.14);
         }
       }
       if (phase === 'reveal' && (chipsA <= 0 || chipsB <= 0)) phase = 'gameover';
       syncToGuest(); render();
+    }
+
+    function sendEmote(text) {
+      if (mode === 'online') {
+        if (myRole === 'A') { emoteA = text; syncToGuest(); render(); }
+        else if (myRole === 'B' && conn && conn.open) { emoteB = text; conn.send({ type: 'emote', text }); render(); }
+      } else {
+        emoteA = text; render();
+      }
+      if (typeof playTone === 'function') playTone(700, 0.05, 'triangle', 0.09);
     }
 
     function createOnlineRoom() {
@@ -160,15 +218,19 @@
         conn = c;
         conn.on('open', () => {
           netStatus = '연결 완료! 실시간 대전 시작!';
-          chipsA = 15; chipsB = 15; round = 1;
+          chipsA = 20; chipsB = 20; round = 1; deck = buildDeck();
           hostStartRound();
         });
-        conn.on('data', d => { if (d && d.type === 'action') hostHandleAction('B', d.action); });
+        conn.on('data', d => {
+          if (d && d.type === 'action') hostHandleAction('B', d.action);
+          if (d && d.type === 'emote') { emoteB = d.text; syncToGuest(); render(); }
+        });
         conn.on('close', () => { netStatus = '상대방 연결이 끊어졌습니다.'; phase = 'lobby'; render(); });
       });
       peer.on('error', err => { netStatus = '연결 오류: ' + (err.type || '다시 시도해 주세요'); render(); });
     }
 
+    let guestDeckLeft = 20;
     function joinOnlineRoom(code) {
       const clean = String(code || '').replace(/[^0-9]/g, '');
       if (clean.length !== 4) { netStatus = '4자리 숫자 방 코드를 입력하세요.'; render(); return; }
@@ -187,7 +249,11 @@
           if (d && d.type === 'sync') {
             chipsA = d.chipsA; chipsB = d.chipsB; pot = d.pot;
             cardA = d.cardA; cardB = d.cardB; round = d.round;
-            phase = d.phase; turn = d.turn; betA = d.betA; betB = d.betB; lastMsg = d.lastMsg;
+            phase = d.phase; turn = d.turn; betA = d.betA; betB = d.betB;
+            lastMsg = d.lastMsg; winnerSide = d.winnerSide || '';
+            guestDeckLeft = d.deckLeft ?? 20;
+            usedCounts = d.usedCounts || usedCounts;
+            emoteA = d.emoteA || ''; emoteB = d.emoteB || '';
             render();
           }
         });
@@ -203,37 +269,43 @@
     }
 
     function startSoloAI() {
-      cleanupPeer(); mode = 'ai'; chipsA = 15; chipsB = 15; round = 1;
-      cardA = drawCard(); cardB = drawCard(); chipsA -= 1; chipsB -= 1; pot = 2;
-      phase = 'bet'; lastMsg = ''; render();
+      cleanupPeer(); mode = 'ai'; chipsA = 20; chipsB = 20; round = 1; deck = buildDeck();
+      cardA = drawFromDeck(); cardB = drawFromDeck(); chipsA -= 1; chipsB -= 1; pot = 2;
+      phase = 'bet'; lastMsg = '상대(AI)의 카드를 보고 베팅을 결정하세요!'; winnerSide = ''; emoteA = ''; emoteB = '';
+      render();
     }
 
     function resolveAI(action) {
       if (action === 'next') {
         if (chipsA <= 0 || chipsB <= 0) { phase = 'gameover'; render(); return; }
-        cardA = drawCard(); cardB = drawCard(); chipsA -= 1; chipsB -= 1; pot = 2;
-        phase = 'bet'; lastMsg = ''; render(); return;
+        cardA = drawFromDeck(); cardB = drawFromDeck(); chipsA -= 1; chipsB -= 1; pot = 2;
+        phase = 'bet'; lastMsg = ''; winnerSide = ''; emoteA = ''; emoteB = ''; render(); return;
       }
       if (action === 'restart') { startSoloAI(); return; }
       if (action === 'fold') {
-        const pen = cardA === 10 ? Math.min(3, chipsA) : 0;
-        chipsA -= pen; chipsB += pot + pen;
-        lastMsg = pen ? `내 카드가 10이었는데 포기! 페널티(-${pen}) 포함 AI 승리` : `포기! AI가 ${pot}칩 획득`;
+        const pen = cardA.num === 10 ? Math.min(4, chipsA) : 0;
+        chipsA -= pen; chipsB += pot + pen; winnerSide = 'B';
+        recordRevealed();
+        lastMsg = pen ? `💥 내 카드가 10이었는데 폴드! 페널티(-${pen}칩) 포함 AI 승리` : `폴드! AI가 팟 ${pot}칩 획득`;
       } else {
-        const extra = action === 'allin' ? Math.min(3, chipsA, chipsB) : Math.min(1, chipsA, chipsB);
+        const extra = action === 'allin' ? Math.min(chipsA, chipsB) : (action === 'raise2' ? Math.min(2, chipsA, chipsB) : (action === 'raise1' ? Math.min(1, chipsA, chipsB) : 0));
         chipsA -= extra; pot += extra;
-        const aiFolds = (cardA >= 9 && extra >= 3 && Math.random() < 0.65) || (cardA === 10 && Math.random() < 0.5);
+        // AI 심리전: 내 카드가 높고 세게 베팅하면 겁먹고 폴드할 수 있음!
+        const aiFolds = (cardA.num >= 8 && extra >= 2 && Math.random() < 0.55) || (cardA.num === 10 && Math.random() < 0.6);
         if (aiFolds) {
-          const pen = cardB === 10 ? Math.min(3, chipsB) : 0;
-          chipsB -= pen; chipsA += pot + pen;
-          lastMsg = `AI가 겁먹고 포기! 내가 ${pot + pen}칩 획득!`;
+          const pen = cardB.num === 10 ? Math.min(4, chipsB) : 0;
+          chipsB -= pen; chipsA += pot + pen; winnerSide = 'A'; emoteB = '🥶 무서워서 포기...';
+          recordRevealed();
+          lastMsg = pen ? `🔥 AI가 10을 들고 포기! 페널티 포함 +${pot + pen}칩 대승!` : `😏 블러핑 성공! AI가 포기해 +${pot}칩 획득!`;
         } else {
           chipsB -= extra; pot += extra;
-          if (cardA > cardB) { chipsA += pot; lastMsg = `승리! 내 카드(${cardA}) > AI(${cardB}) → +${pot}칩`; }
-          else if (cardB > cardA) { chipsB += pot; lastMsg = `패배! 내 카드(${cardA}) < AI(${cardB})`; }
-          else { chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); lastMsg = `무승부! (${cardA} vs ${cardB})`; }
+          recordRevealed();
+          if (cardA.num > cardB.num) { chipsA += pot; winnerSide = 'A'; emoteB = '😱 졌다!'; lastMsg = `🏆 승리! 내 카드(${cardA.num}) > AI(${cardB.num}) → +${pot}칩`; }
+          else if (cardB.num > cardA.num) { chipsB += pot; winnerSide = 'B'; emoteB = '😎 내 승리!'; lastMsg = `패배! 내 카드(${cardA.num}) < AI(${cardB.num})`; }
+          else { chipsA += Math.floor(pot / 2); chipsB += Math.ceil(pot / 2); winnerSide = 'draw'; lastMsg = `🤝 무승부! (${cardA.num} vs ${cardB.num})`; }
         }
       }
+      if (typeof playTone === 'function') playTone(winnerSide === 'A' ? 860 : 240, 0.14, 'triangle', 0.13);
       phase = (chipsA <= 0 || chipsB <= 0) ? 'gameover' : 'reveal';
       round++; render();
     }
@@ -244,10 +316,41 @@
       return `${getPlayBaseUrl()}?${params.toString()}`;
     }
 
+    function renderPokerCard(label, cardObj, visible, chips, isWinner, emote) {
+      const isRed = cardObj.suit === '♦' || cardObj.suit === '♥';
+      const glow = isWinner ? 'box-shadow:0 0 26px rgba(244,220,140,0.65); border-color:#f4dc8c;' : '';
+      const faceHtml = visible ? `
+        <div style="position:relative; width:104px; height:146px; margin:0 auto 10px; border-radius:14px;
+          background:linear-gradient(155deg,#ffffff,#ebe6d8); color:${isRed ? '#c82333' : '#111827'};
+          border:2.5px solid ${isWinner ? '#f4dc8c' : '#d4af37'}; box-shadow:0 12px 24px rgba(0,0,0,0.55); display:grid; place-items:center;">
+          <div style="position:absolute; top:7px; left:9px; font-size:16px; font-weight:900; line-height:1;">${cardObj.num}<br><span style="font-size:13px;">${cardObj.suit}</span></div>
+          <div style="font-size:48px; font-weight:900; letter-spacing:-0.03em;">${cardObj.num}</div>
+          <div style="position:absolute; bottom:7px; right:9px; font-size:16px; font-weight:900; line-height:1; transform:rotate(180deg);">${cardObj.num}<br><span style="font-size:13px;">${cardObj.suit}</span></div>
+        </div>
+      ` : `
+        <div style="position:relative; width:104px; height:146px; margin:0 auto 10px; border-radius:14px;
+          background:repeating-linear-gradient(45deg,#18213b,#18213b 8px,#11182c 8px,#11182c 16px);
+          border:2.5px solid #d4af37; box-shadow:0 12px 24px rgba(0,0,0,0.55); display:grid; place-items:center;">
+          <div style="width:66px; height:106px; border:1.5px solid rgba(212,175,55,0.6); border-radius:8px; display:grid; place-items:center; color:#f4dc8c; font-size:32px; font-weight:900;">◆</div>
+        </div>
+      `;
+
+      return `
+        <div style="flex:1; min-width:142px; background:rgba(9,14,28,0.75); border:1.5px solid rgba(212,175,55,0.3); border-radius:16px; padding:14px 10px; text-align:center; position:relative; ${glow}">
+          ${emote ? `<div style="position:absolute; top:-12px; left:50%; transform:translateX(-50%); white-space:nowrap; background:#1c2848; border:1px solid #f4dc8c; color:#fff; font-size:11.5px; font-weight:800; padding:3px 10px; border-radius:999px; box-shadow:0 4px 10px rgba(0,0,0,0.4);">${esc(emote)}</div>` : ''}
+          <div style="font-size:13px; font-weight:800; color:var(--gold-light); margin:4px 0 10px;">${label}</div>
+          ${faceHtml}
+          <div style="display:inline-flex; align-items:center; gap:5px; padding:4px 12px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.35); font-size:13px; font-weight:800; color:#f4dc8c;">
+            🪙 ${chips} 칩
+          </div>
+        </div>
+      `;
+    }
+
     function render() {
       const modeBar = `
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
-          <div style="font-size:13px; color:var(--muted);">서로의 폰에서 상대 카드(1~10)만 보며 실시간 심리전!</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <div style="font-size:12.5px; color:var(--muted);">20장(1~10 각 2장) 진짜 덱 카운팅 · 10 폴드 시 -4칩 페널티!</div>
           <div class="pills">
             <button class="pill ${mode === 'online' ? 'active' : ''}" id="pkModeOnline">📡 실시간 2인 (각자 폰)</button>
             <button class="pill ${mode === 'ai' ? 'active' : ''}" id="pkModeAI">🤖 혼자하기 (VS AI)</button>
@@ -265,8 +368,9 @@
         ` : '';
         root.innerHTML = `
           ${modeBar}
-          <div style="background:var(--panel-2); border:1px solid var(--border); border-radius:14px; padding:18px; text-align:center;">
-            <div style="font-size:15px; font-weight:800; color:var(--gold-light); margin-bottom:12px;">두 대의 폰을 실시간으로 연결하세요</div>
+          <div style="background:radial-gradient(circle at top,#14302a,#0b1322); border:1.5px solid var(--border-strong); border-radius:16px; padding:20px; text-align:center;">
+            <div style="font-size:16px; font-weight:900; color:var(--gold-light); margin-bottom:6px;">🃏 THE DEVIL'S INDIAN POKER</div>
+            <div style="font-size:13px; color:var(--muted); margin-bottom:14px;">YB와 YN이 각자 폰에서 실시간으로 상대 카드만 보며 대결합니다.</div>
             <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-bottom:14px;">
               <button class="btn btn-primary" id="pkCreateRoom">방 만들기 (YB)</button>
             </div>
@@ -296,20 +400,14 @@
       const nameB = mode === 'ai' ? 'AI 딜러' : (myRole === 'B' ? 'YN (나)' : 'YN (상대)');
       const showA = phase === 'reveal' || phase === 'gameover' || (mode === 'online' && myRole === 'B');
       const showB = phase === 'reveal' || phase === 'gameover' || mode === 'ai' || (mode === 'online' && myRole === 'A');
+      const leftCards = (mode === 'online' && myRole === 'B') ? guestDeckLeft : deck.length;
 
-      const cardBox = (label, num, visible, chips) => `
-        <div style="flex:1; min-width:135px; background:var(--panel-2); border:1px solid var(--border); border-radius:14px; padding:16px; text-align:center;">
-          <div style="font-size:13px; font-weight:800; color:var(--gold-light); margin-bottom:8px;">${label}</div>
-          <div style="width:92px; height:128px; margin:0 auto 10px; border-radius:12px; display:grid; place-items:center;
-            font-size:44px; font-weight:900;
-            background:${visible ? 'linear-gradient(145deg,#1d2948,#0e1529)' : 'linear-gradient(145deg,#3a2d12,#1b1407)'};
-            border:2px solid ${visible ? '#f4dc8c' : '#b48920'}; color:${visible ? '#fff' : '#d4af37'};
-            box-shadow:0 8px 20px rgba(0,0,0,0.45);">
-            ${visible ? num : '?'}
-          </div>
-          <div style="font-size:13px; color:var(--muted);">보유 칩: <strong style="color:var(--gold-light);">${chips}</strong></div>
-        </div>
-      `;
+      // Card counting bar (how many of each 1~10 have already been revealed)
+      const counterCells = Array.from({ length: 10 }, (_, idx) => {
+        const n = idx + 1;
+        const left = Math.max(0, 2 - (usedCounts[n] || 0));
+        return `<div style="padding:4px 2px; border-radius:6px; background:${left === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(212,175,55,0.12)'}; color:${left === 0 ? '#555e75' : '#f4dc8c'}; font-size:11px; font-weight:800; text-align:center;">${n}<div style="font-size:9px; color:${left === 0 ? '#444' : '#8be4ff'};">${'●'.repeat(left)}${'○'.repeat(2 - left)}</div></div>`;
+      }).join('');
 
       let controls = '';
       if (phase === 'gameover') {
@@ -323,44 +421,74 @@
         `;
       } else if (phase === 'bet') {
         const isMyTurn = mode === 'ai' || turn === myRole;
+        const isResponder = mode === 'online' && myRole === 'B';
         controls = isMyTurn ? `
-          <div style="text-align:center; font-size:13px; color:var(--muted); margin-bottom:10px;">
-            ${lastMsg ? `<div style="color:#8be4ff; margin-bottom:4px;">${esc(lastMsg)}</div>` : ''}
-            <strong>내 차례!</strong> · 현재 팟: <strong style="color:var(--gold-light);">${pot} 칩</strong> (10 포기 시 -3칩)
-          </div>
-          <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-            <button class="btn btn-primary" id="pkCall">${mode === 'online' && myRole === 'B' ? '콜 (승부!)' : '베팅 (+1칩)'}</button>
-            ${!(mode === 'online' && myRole === 'B') ? '<button class="btn" id="pkAllin" style="border-color:#d94858; color:#ff9ca7;">강하게 베팅 (+3칩)</button>' : ''}
-            <button class="btn btn-danger" id="pkFold">포기 (폴드)</button>
+          <div style="display:flex; gap:7px; justify-content:center; flex-wrap:wrap; margin-bottom:10px;">
+            ${isResponder
+              ? `<button class="btn btn-primary" id="pkCall">콜 (승부!)</button>`
+              : `<button class="btn" id="pkCheck">체크 (0칩)</button>
+                 <button class="btn btn-primary" id="pkRaise1">레이즈 (+1칩)</button>
+                 <button class="btn btn-primary" id="pkRaise2">강하게 (+2칩)</button>
+                 <button class="btn" id="pkAllin" style="border-color:#d94858; color:#ff9ca7;">🔥 올인!</button>`
+            }
+            <button class="btn btn-danger" id="pkFold">폴드 (포기)</button>
           </div>
         ` : `
-          <div style="text-align:center; padding:14px; color:#8be4ff; font-weight:700;">⏳ 상대방이 베팅을 고민 중입니다... (현재 팟 ${pot}칩)</div>
+          <div style="text-align:center; padding:12px; color:#8be4ff; font-weight:700;">⏳ 상대방이 표정을 숨기며 고민 중입니다...</div>
         `;
       } else if (phase === 'reveal') {
         controls = `
           <div style="text-align:center;">
-            <div style="font-size:15px; font-weight:800; color:var(--gold-light); margin-bottom:12px;">${esc(lastMsg)}</div>
             <button class="btn btn-primary" id="pkNext">다음 라운드 (R${round})</button>
           </div>
         `;
       }
 
+      const emoteBar = phase === 'bet' ? `
+        <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:10px;">
+          ${EMOTES.map(e => `<button class="pill" data-emote="${e}" style="font-size:11.5px; padding:5px 10px;">${e}</button>`).join('')}
+        </div>
+      ` : '';
+
       root.innerHTML = `
         ${modeBar}
-        <div style="display:flex; gap:14px; margin-bottom:16px; flex-wrap:wrap;">
-          ${cardBox(nameA, cardA, showA, chipsA)}
-          ${cardBox(nameB, cardB, showB, chipsB)}
+        <div style="background:radial-gradient(ellipse at center,#12332c 0%,#0b1922 70%,#070c17 100%); border:2px solid var(--border-strong); border-radius:18px; padding:16px; box-shadow:inset 0 0 34px rgba(0,0,0,0.6);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; font-size:12px; color:var(--gold-light); font-weight:800;">
+            <span>ROUND ${round}</span>
+            <span style="padding:4px 14px; border-radius:999px; background:rgba(0,0,0,0.45); border:1px solid #f4dc8c; font-size:13.5px;">🏆 POT: ${pot} 칩</span>
+            <span>남은 덱 ${leftCards}장</span>
+          </div>
+
+          <div style="display:flex; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
+            ${renderPokerCard(nameA, cardA, showA, chipsA, winnerSide === 'A', emoteA)}
+            ${renderPokerCard(nameB, cardB, showB, chipsB, winnerSide === 'B', emoteB)}
+          </div>
+
+          ${lastMsg ? `<div style="text-align:center; font-size:13.5px; font-weight:800; color:#f4dc8c; margin-bottom:12px; padding:8px 12px; background:rgba(0,0,0,0.35); border-radius:10px;">${esc(lastMsg)}</div>` : ''}
+          ${controls}
+          ${emoteBar}
+
+          <div style="margin-top:12px; border-top:1px solid rgba(255,255,255,0.08); padding-top:10px;">
+            <button class="btn btn-sm" id="pkToggleCount" style="width:100%; font-size:11.5px; padding:6px;">
+              ${showCounter ? '▲ 카드 카운팅 표 숨기기' : '▼ 카드 카운팅 표 보기 (남은 1~10 카드 추적)'}
+            </button>
+            ${showCounter ? `<div style="display:grid; grid-template-columns:repeat(10, 1fr); gap:4px; margin-top:8px;">${counterCells}</div>` : ''}
+          </div>
         </div>
-        ${controls}
       `;
 
       root.querySelector('#pkModeOnline').onclick = () => { cleanupPeer(); mode = 'online'; phase = 'lobby'; render(); };
       root.querySelector('#pkModeAI').onclick = startSoloAI;
+      if (root.querySelector('#pkCheck')) root.querySelector('#pkCheck').onclick = () => sendMyAction('check');
       if (root.querySelector('#pkCall')) root.querySelector('#pkCall').onclick = () => sendMyAction('call');
+      if (root.querySelector('#pkRaise1')) root.querySelector('#pkRaise1').onclick = () => sendMyAction('raise1');
+      if (root.querySelector('#pkRaise2')) root.querySelector('#pkRaise2').onclick = () => sendMyAction('raise2');
       if (root.querySelector('#pkAllin')) root.querySelector('#pkAllin').onclick = () => sendMyAction('allin');
       if (root.querySelector('#pkFold')) root.querySelector('#pkFold').onclick = () => sendMyAction('fold');
       if (root.querySelector('#pkNext')) root.querySelector('#pkNext').onclick = () => sendMyAction('next');
       if (root.querySelector('#pkRestart')) root.querySelector('#pkRestart').onclick = () => sendMyAction('restart');
+      root.querySelector('#pkToggleCount').onclick = () => { showCounter = !showCounter; render(); };
+      root.querySelectorAll('[data-emote]').forEach(b => b.onclick = () => sendEmote(b.dataset.emote));
       bindAwardButtons(root);
     }
 
@@ -978,83 +1106,137 @@
   }
 
   // =========================================================================
-  // GAME 5: ⚡ 데블스 메모리 패턴 (3×3 빛·피아노 기억력 챌린지)
+  // GAME 5: ⚡ 데블스 메모리 패턴 (중급 — 4×4 16칸 · 가속 재생 · 4~5R 역순 기믹!)
   // =========================================================================
   function initMemory(root) {
-    const TARGET_ROUND = 5; // 1R(3칸) → 5R(7칸) 클리어 시 성공!
-    const FREQS = [262, 294, 330, 349, 392, 440, 494, 523, 587];
-    const COLORS = ['#f4d25c','#56ccf2','#45d9a5','#f26680','#c084fc','#fb923c','#38bdf8','#a3e635','#f472b6'];
+    const TARGET_ROUND = 5; // 1R(4칸) → 2R(5칸) → 3R(6칸) → 4R(7칸 역순!) → 5R(8칸 역순!)
+    const FREQS = [
+      262, 294, 330, 349,
+      392, 440, 494, 523,
+      587, 659, 698, 784,
+      880, 988, 1046, 1175
+    ];
+    const COLORS = [
+      '#f4d25c','#56ccf2','#45d9a5','#f26680',
+      '#c084fc','#fb923c','#38bdf8','#a3e635',
+      '#f472b6','#facc15','#2dd4bf','#fb7185',
+      '#818cf8','#34d399','#f59e0b','#e879f9'
+    ];
 
     let round = 1, seq = [], userIdx = 0, status = 'idle', litTile = -1;
+    let lives = 2, timeLeft = 15, timerId = null;
+
+    function isReverseRound() { return round >= 4; }
+    function clearTimer() { clearInterval(timerId); timerId = null; }
+
+    function startInputTimer() {
+      clearTimer();
+      timeLeft = 15;
+      timerId = setInterval(() => {
+        if (status !== 'input') { clearTimer(); return; }
+        timeLeft -= 0.1;
+        const bar = root.querySelector('#memTimerBar');
+        if (bar) bar.style.width = Math.max(0, (timeLeft / 15) * 100) + '%';
+        if (timeLeft <= 0) {
+          clearTimer();
+          handleMistake('⏰ 시간 초과!');
+        }
+      }, 100);
+    }
 
     function startChallenge() {
-      round = 1; seq = [];
-      for (let i = 0; i < 3; i++) seq.push(Math.floor(Math.random() * 9));
+      clearTimer();
+      round = 1; lives = 2; seq = [];
+      for (let i = 0; i < 4; i++) seq.push(Math.floor(Math.random() * 16));
       playSequence();
     }
 
     function nextRound() {
       round++;
-      seq.push(Math.floor(Math.random() * 9));
+      seq.push(Math.floor(Math.random() * 16));
       playSequence();
     }
 
     function playSequence() {
+      clearTimer();
       status = 'showing'; userIdx = 0; litTile = -1; render();
+      const stepMs = Math.max(340, 520 - round * 35);
+      const onMs = Math.max(220, 340 - round * 25);
       seq.forEach((tile, i) => {
         setTimeout(() => {
-          litTile = tile; playTone(FREQS[tile], 0.22, 'sine', 0.16); render();
+          litTile = tile; playTone(FREQS[tile], 0.18, 'sine', 0.15); render();
           setTimeout(() => {
             litTile = -1; render();
-            if (i === seq.length - 1) { status = 'input'; render(); }
-          }, 360);
-        }, 450 + i * 560);
+            if (i === seq.length - 1) {
+              status = 'input';
+              render();
+              startInputTimer();
+            }
+          }, onMs);
+        }, 420 + i * stepMs);
       });
+    }
+
+    function handleMistake(reason) {
+      clearTimer();
+      lives--;
+      playTone(150, 0.25, 'sawtooth', 0.14);
+      if (lives > 0) {
+        status = 'retry';
+        render(reason);
+        setTimeout(() => playSequence(), 1100);
+      } else {
+        status = 'fail';
+        render(reason);
+      }
     }
 
     function tapTile(idx) {
       if (status !== 'input') return;
-      litTile = idx; playTone(FREQS[idx], 0.14, 'sine', 0.15); render();
-      setTimeout(() => { litTile = -1; render(); }, 180);
+      litTile = idx; playTone(FREQS[idx], 0.12, 'sine', 0.14); render();
+      setTimeout(() => { litTile = -1; render(); }, 150);
 
-      if (seq[userIdx] !== idx) {
-        status = 'fail';
-        playTone(150, 0.28, 'sawtooth', 0.14);
-        render(); return;
+      const expected = isReverseRound() ? seq[seq.length - 1 - userIdx] : seq[userIdx];
+      if (expected !== idx) {
+        handleMistake('💥 순서가 틀렸습니다!');
+        return;
       }
       userIdx++;
       if (userIdx === seq.length) {
+        clearTimer();
         if (round >= TARGET_ROUND) {
           status = 'win';
-          playTone(880, 0.2, 'sine', 0.18);
+          playTone(880, 0.22, 'sine', 0.18);
           render();
         } else {
           status = 'between';
           render();
-          setTimeout(nextRound, 650);
+          setTimeout(nextRound, 700);
         }
       }
     }
 
-    function render() {
+    function render(errReason = '') {
+      const rev = isReverseRound();
       const msgMap = {
-        idle: '시작 버튼을 누르면 타일이 빛나는 순서를 기억하세요!',
-        showing: `👀 패턴을 잘 기억하세요... (${seq.length}칸)`,
-        input: `👆 기억한 순서대로 누르세요! (${userIdx} / ${seq.length})`,
-        between: `✨ ${round}라운드 성공! 다음 라운드 준비 중...`,
-        win: `🏆 ${TARGET_ROUND}라운드 완벽 클리어!`,
-        fail: `💥 틀렸습니다! (${round}라운드에서 실패)`
+        idle: '4×4(16칸) 중급 챌린지! 4~5라운드는 거꾸로(REVERSE) 눌러야 합니다.',
+        showing: rev ? `🔄 [역순 라운드!] 패턴(${seq.length}칸)을 보고 거꾸로 외우세요!` : `👀 패턴(${seq.length}칸)을 잘 기억하세요...`,
+        input: rev ? `🔄 거꾸로(역순) 누르세요! (${userIdx} / ${seq.length})` : `👆 본 순서대로 누르세요! (${userIdx} / ${seq.length})`,
+        retry: `${errReason} 남은 목숨 ❤️ 1개 — 패턴을 다시 보여줍니다!`,
+        between: `✨ ${round}라운드 통과! 다음 라운드는 더 빨라집니다...`,
+        win: `🏆 중급 4×4 메모리 패턴 ${TARGET_ROUND}라운드 완벽 클리어!`,
+        fail: `${errReason || '💥 실패!'} (${round}라운드에서 탈락)`
       };
 
-      let grid = `<div style="display:grid; grid-template-columns:repeat(3, 86px); gap:10px; justify-content:center; margin:16px auto;">`;
-      for (let i = 0; i < 9; i++) {
+      let grid = `<div style="display:grid; grid-template-columns:repeat(4, 72px); gap:8px; justify-content:center; margin:14px auto;">`;
+      for (let i = 0; i < 16; i++) {
         const isLit = litTile === i;
         grid += `
-          <button data-tile="${i}" style="width:86px; height:86px; border-radius:14px; cursor:pointer;
-            border:2px solid ${isLit ? COLORS[i] : 'rgba(212,175,55,0.28)'};
+          <button data-tile="${i}" style="width:72px; height:72px; border-radius:12px; cursor:pointer;
+            border:2px solid ${isLit ? COLORS[i] : (rev ? 'rgba(217,72,88,0.45)' : 'rgba(212,175,55,0.28)')};
             background:${isLit ? COLORS[i] : '#141d34'};
-            box-shadow:${isLit ? `0 0 26px ${COLORS[i]}` : 'inset 0 0 12px rgba(0,0,0,0.45)'};
-            transition:transform 0.08s ease; transform:${isLit ? 'scale(0.95)' : 'scale(1)'};">
+            box-shadow:${isLit ? `0 0 24px ${COLORS[i]}` : 'inset 0 0 10px rgba(0,0,0,0.45)'};
+            transition:transform 0.07s ease; transform:${isLit ? 'scale(0.94)' : 'scale(1)'};">
           </button>
         `;
       }
@@ -1062,21 +1244,27 @@
 
       let footer = '';
       if (status === 'idle' || status === 'fail') {
-        footer = `<div style="text-align:center;"><button class="btn btn-primary" id="memStart">${status === 'fail' ? '다시 도전하기' : '패턴 챌린지 시작'}</button></div>`;
+        footer = `<div style="text-align:center;"><button class="btn btn-primary" id="memStart">${status === 'fail' ? '다시 도전하기' : '4×4 중급 챌린지 시작'}</button></div>`;
       } else if (status === 'win') {
         footer = `
           <div style="text-align:center; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px;">
-            <div style="font-size:17px; font-weight:900; color:var(--gold-light);">⚡ 기억력 테스트 통과!</div>
-            ${buildAwardBar('메모리 패턴 클리어')}
+            <div style="font-size:17px; font-weight:900; color:var(--gold-light);">⚡ 데블스 기억력 테스트 통과!</div>
+            ${buildAwardBar('메모리 패턴 중급 클리어')}
             <button class="btn btn-sm" id="memStart" style="margin-top:10px;">다시 하기</button>
           </div>
         `;
       }
 
       root.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
-          <div style="font-size:13px; color:var(--gold-light); font-weight:700;">${msgMap[status]}</div>
-          <div style="font-size:13px; color:var(--muted); font-weight:800;">라운드 ${round} / ${TARGET_ROUND}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:13px; color:${rev ? '#ff9ca7' : 'var(--gold-light)'}; font-weight:800;">${msgMap[status]}</div>
+          <div style="display:flex; gap:10px; font-size:13px; font-weight:800; color:var(--muted);">
+            <span>${'❤️'.repeat(lives)}${'🖤'.repeat(2 - lives)}</span>
+            <span>R${round} / ${TARGET_ROUND}</span>
+          </div>
+        </div>
+        <div style="width:100%; max-width:312px; height:7px; margin:0 auto 6px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
+          <div id="memTimerBar" style="height:100%; width:${status === 'input' ? Math.max(0, (timeLeft / 15) * 100) : 100}%; background:linear-gradient(90deg,#d94858,#f4dc8c); transition:width 0.1s linear;"></div>
         </div>
         ${grid}
         ${footer}
