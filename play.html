@@ -189,6 +189,18 @@
 
   const STORAGE_KEY = 'appas_plan_studio_v1';
   const BACKUP_KEY = 'appas_plan_pieces_backup_v1';
+  const DAILY_PIECE_CAP = 4;
+
+  function getTodayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function getDailyCount(st, name) {
+    const tk = getTodayKey();
+    const key = String(name || '').toUpperCase();
+    return (st.dailyEarned && st.dailyEarned[tk] && st.dailyEarned[tk][key]) || 0;
+  }
 
   function showToast(msg) {
     const el = document.getElementById('toast');
@@ -196,7 +208,7 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(window.__toastTimer);
-    window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+    window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2700);
   }
   window.showToast = showToast;
 
@@ -216,17 +228,24 @@
         ],
         logs: [],
         archive: [],
-        claimedIds: []
+        claimedIds: [],
+        dailyEarned: {}
       };
     }
-    // URL에 아빠가 실어 보낸 최신 누적 피스(&yb=..&yn=..&goal=..)와 자동 병합 (절대 초기화되지 않도록 최대값 유지)
+    if (!st.dailyEarned || typeof st.dailyEarned !== 'object') st.dailyEarned = {};
+    const tk = getTodayKey();
+    if (!st.dailyEarned[tk]) st.dailyEarned[tk] = {};
     const up = new URLSearchParams(location.search);
     const urlYb = parseInt(up.get('yb'), 10);
     const urlYn = parseInt(up.get('yn'), 10);
+    const urlDyb = parseInt(up.get('dyb'), 10);
+    const urlDyn = parseInt(up.get('dyn'), 10);
     const urlGoal = parseInt(up.get('goal'), 10);
     const urlRw = up.get('rw');
     if (!isNaN(urlYb) && st.players[0]) st.players[0].pieces = Math.max(st.players[0].pieces || 0, urlYb);
     if (!isNaN(urlYn) && st.players[1]) st.players[1].pieces = Math.max(st.players[1].pieces || 0, urlYn);
+    if (!isNaN(urlDyb)) st.dailyEarned[tk].YB = Math.max(st.dailyEarned[tk].YB || 0, Math.min(DAILY_PIECE_CAP, urlDyb));
+    if (!isNaN(urlDyn)) st.dailyEarned[tk].YN = Math.max(st.dailyEarned[tk].YN || 0, Math.min(DAILY_PIECE_CAP, urlDyn));
     if (!isNaN(urlGoal) && urlGoal > 0) st.goalPieces = urlGoal;
     if (urlRw) st.goalReward = urlRw;
     saveStudioState(st);
@@ -260,6 +279,7 @@
     const cards = kidState.players.map(p => {
       const pct = Math.min(100, Math.max(0, Math.round(((p.pieces || 0) / goal) * 100)));
       const rem = Math.max(0, goal - (p.pieces || 0));
+      const todayCnt = getDailyCount(kidState, p.name);
       return `
         <div class="pm-card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -267,7 +287,7 @@
             <span style="padding:4px 12px; border-radius:999px; background:var(--gold-dim); border:1px solid var(--border-strong); color:var(--gold-light); font-weight:900; font-size:15px;">◆ ${p.pieces || 0} 피스</span>
           </div>
           <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:8px;">
-            <span>목표: ${escHtml(kidState.goalReward || '보상')} (${goal} ◆)</span>
+            <span>오늘 적립: <strong style="color:${todayCnt >= DAILY_PIECE_CAP ? '#ff9ca7' : '#8cf0cd'};">${todayCnt} / ${DAILY_PIECE_CAP} ◆</strong></span>
             <span>${rem === 0 ? '🎉 보상 달성!' : rem + '피스 남음'}</span>
           </div>
           <div class="pm-bar"><div class="pm-fill" style="width:${pct}%"></div></div>
@@ -282,6 +302,7 @@
 
     body.innerHTML = `
       ${cards}
+      <div style="font-size:11.5px; color:var(--muted); text-align:center; margin-top:2px;">※ 피스는 1인당 하루 최대 ${DAILY_PIECE_CAP}개까지 적립됩니다.</div>
       <div style="font-size:12.5px; font-weight:800; color:var(--gold-light); margin:14px 0 8px;">최근 피스 획득 기록</div>
       ${logHtml}
     `;
@@ -303,6 +324,8 @@
     return {
       yb: (kidState.players[0] && kidState.players[0].pieces) || 0,
       yn: (kidState.players[1] && kidState.players[1].pieces) || 0,
+      dyb: getDailyCount(kidState, 'YB'),
+      dyn: getDailyCount(kidState, 'YN'),
       goal: parseInt(kidState.goalPieces, 10) || 10,
       reward: kidState.goalReward || '저녁 메뉴 선택권 + 간식'
     };
@@ -312,15 +335,32 @@
     kidState = loadStudioState();
     const p = kidState.players[playerIndex];
     if (!p) return null;
-    p.pieces = Math.max(0, (p.pieces || 0) + delta);
+    const tk = getTodayKey();
+    const pKey = String(p.name || '').toUpperCase();
+    kidState.dailyEarned = kidState.dailyEarned || {};
+    kidState.dailyEarned[tk] = kidState.dailyEarned[tk] || {};
+    const earnedToday = kidState.dailyEarned[tk][pKey] || 0;
+    const remain = Math.max(0, DAILY_PIECE_CAP - earnedToday);
+    const actualDelta = delta > 0 ? Math.min(delta, remain) : delta;
+    if (delta > 0 && actualDelta <= 0) {
+      showToast(`🛑 ${p.name}는 오늘 최대 ${DAILY_PIECE_CAP} 피스를 모두 적립했습니다! (내일 다시 가능)`);
+      return { name: p.name, pieces: p.pieces || 0, delta: 0, capped: true, earnedToday };
+    }
+    p.pieces = Math.max(0, (p.pieces || 0) + actualDelta);
+    if (actualDelta > 0) kidState.dailyEarned[tk][pKey] = earnedToday + actualDelta;
+    const newToday = kidState.dailyEarned[tk][pKey] || 0;
     const now = new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     kidState.logs = kidState.logs || [];
-    kidState.logs.unshift({ time: now, text: `${p.name} +${delta} 피스 (${reason}) → 누적 ${p.pieces} 피스` });
+    kidState.logs.unshift({ time: now, text: `${p.name} +${actualDelta} 피스 (${reason}, 오늘 ${newToday}/${DAILY_PIECE_CAP}) → 누적 ${p.pieces} 피스` });
     if (kidState.logs.length > 50) kidState.logs.pop();
     saveStudioState(kidState);
     refreshPieceDock();
-    showToast(`💎 ${p.name} +${delta} 피스 적립 완료! (현재 총 ${p.pieces} 피스)`);
-    return { name: p.name, pieces: p.pieces, delta };
+    if (actualDelta < delta) {
+      showToast(`💎 ${p.name} +${actualDelta} 피스 적립! (오늘 한도 ${DAILY_PIECE_CAP} ◆ 도달 · 총 ${p.pieces} ◆)`);
+    } else {
+      showToast(`💎 ${p.name} +${actualDelta} 피스 적립 완료! (오늘 ${newToday}/${DAILY_PIECE_CAP} · 총 ${p.pieces} ◆)`);
+    }
+    return { name: p.name, pieces: p.pieces, delta: actualDelta, capped: newToday >= DAILY_PIECE_CAP, earnedToday: newToday };
   };
 
   refreshPieceDock();

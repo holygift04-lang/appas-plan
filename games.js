@@ -1,4 +1,4 @@
-// 아빠스플랜 미니게임 라운지 (인디언 포커 · 지뢰찾기 · 무한의 계단)
+// 아빠스플랜 미니게임 라운지 (컬러링크 · 무한의 계단 · 숫자야구 · 메모리 패턴 · 지뢰찾기 · 인디언 포커)
 (function () {
   const GAME_SCORE_KEY = 'appas_plan_games_v1';
   let gameRecords = { stairsBest: 0, mineWins: 0, pokerWins: 0 };
@@ -38,18 +38,35 @@
       params.yb = String(sum.yb || 0);
       params.yn = String(sum.yn || 0);
       params.goal = String(sum.goal || 10);
+      if (typeof sum.dyb === 'number') params.dyb = String(sum.dyb);
+      if (typeof sum.dyn === 'number') params.dyn = String(sum.dyn);
       if (sum.reward) params.rw = sum.reward;
     }
     return params;
   }
 
+  const GAME_DIFFS = {
+    colorlink: { easy: '초급 (6×6 · 6색)', mid: '중급 (7×7 · 7색)', hard: '데스매치 (8×8 · 8색)' },
+    stairs: { easy: '초급 (100층 돌파)', mid: '중급 (150층 돌파)', hard: '데스매치 (200층 돌파)' },
+    mines: { easy: '초급 (7×7 · 8지뢰)', mid: '중급 (9×9 · 12지뢰)', hard: '데스매치 (10×10 · 18지뢰)' },
+    baseball: { easy: '초급 (3자리 · 8회)', mid: '중급 (3자리 · 6회)', hard: '데스매치 (4자리 · 8회)' },
+    memory: { easy: '초급 (4라운드)', mid: '중급 (5라운드 · 역순)', hard: '데스매치 (6라운드 · 고속 역순)' },
+    poker: { easy: '초급 (20칩 기본)', mid: '중급 (15칩 빠른전)', hard: '데스매치 (10칩 승부)' }
+  };
+
+  function normDiff(d) {
+    return (d === 'easy' || d === 'mid' || d === 'hard') ? d : '';
+  }
+
   const urlParams = new URLSearchParams(location.search);
   const initialRoomCode = urlParams.get('room') || '';
   const matchCodeParam = urlParams.get('match') || '';
+  const activeDiff = normDiff(urlParams.get('diff') || '');
   const activeMission = urlParams.get('loc') ? {
     g: urlParams.get('g') || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines'),
     ep: urlParams.get('ep') || 'MISSION',
-    loc: urlParams.get('loc')
+    loc: urlParams.get('loc'),
+    diff: activeDiff
   } : null;
 
   function buildAwardBar(reason) {
@@ -57,7 +74,8 @@
     const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
     const pickerHtml = `
       <div class="award-picker-box" style="margin-top:12px; padding:12px; background:rgba(10,15,29,0.75); border:1.5px solid rgba(212,175,55,0.5); border-radius:12px; text-align:center;">
-        <div style="font-size:13px; font-weight:800; color:#f4dc8c; margin-bottom:9px;">💎 누가 클리어했나요? 본인 이름을 누르면 +${delta} 피스 자동 적립!</div>
+        <div style="font-size:13px; font-weight:800; color:#f4dc8c; margin-bottom:4px;">💎 누가 클리어했나요? 본인 이름을 누르면 +${delta} 피스 자동 적립!</div>
+        <div style="font-size:11px; color:var(--muted); margin-bottom:9px;">(하루 최대 4피스까지 적립 가능)</div>
         <div class="award-btn-row" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; max-width:320px; margin:0 auto;">
           <button class="btn btn-primary" data-award="0" data-delta="${delta}" data-reason="${esc(reason)}" style="padding:12px 8px; font-size:14px;">😎 YB (+${delta} ◆)</button>
           <button class="btn" data-award="1" data-delta="${delta}" data-reason="${esc(reason)}" style="padding:12px 8px; font-size:14px; border:2px solid #56ccf2; color:#9be7ff;">🔥 YN (+${delta} ◆)</button>
@@ -94,25 +112,38 @@
           const res = awardPieceTo(idx, delta, reason);
           const pName = (res && res.name) || (idx === 0 ? 'YB' : 'YN');
           const total = (res && typeof res.pieces === 'number') ? res.pieces : delta;
+          const actual = (res && typeof res.actualDelta === 'number') ? res.actualDelta : delta;
+          const todayCnt = (res && typeof res.todayCount === 'number') ? res.todayCount : actual;
+          const cap = (res && res.cap) || 4;
           const cid = 'c' + Date.now().toString(36) + Math.floor(Math.random() * 999);
           btns.forEach(b => { b.disabled = true; b.style.opacity = '0.45'; });
           btn.style.opacity = '1';
-          btn.textContent = `✅ ${pName} 적립 완료!`;
+          btn.textContent = actual > 0 ? `✅ ${pName} +${actual} 적립!` : `⚠️ ${pName} 오늘 한도 완료`;
+
           if (doneEl) {
+            doneEl.style.display = 'block';
+            if (actual <= 0) {
+              doneEl.innerHTML = `
+                <div style="font-size:13px; font-weight:800; color:#f4d25c;">⚠️ ${esc(pName)}은(는) 오늘 이미 최대 ${cap}피스를 모두 적립했어요! (현재 총 ${total} ◆ · 내일 다시 적립 가능)</div>
+              `;
+              return;
+            }
+            const capNote = actual < delta
+              ? ` (하루 최대 ${cap}피스 제한으로 +${actual}만 반영 · 현재 총 ${total} ◆)`
+              : ` (오늘 ${todayCnt}/${cap} ◆ · 현재 총 ${total} ◆)`;
             const reportBtn = window.APPAS_KIDS_MODE
               ? `<button class="btn btn-whatsapp btn-sm" id="btnReportDad_${cid}" style="margin-top:8px; width:100%;">📲 아빠 폰에도 적립 반영하기 (왓츠앱 전송)</button>`
               : '';
-            doneEl.style.display = 'block';
             doneEl.innerHTML = `
-              <div style="font-size:13.5px; font-weight:800; color:#8cf0cd;">🎉 ${esc(pName)} +${delta} 피스 누적 적립 완료! (현재 총 ${total} ◆)</div>
+              <div style="font-size:13.5px; font-weight:800; color:#8cf0cd;">🎉 ${esc(pName)} +${actual} 피스 누적 적립 완료!${capNote}</div>
               ${reportBtn}
             `;
             const rep = doneEl.querySelector(`#btnReportDad_${cid}`);
             if (rep) {
               rep.addEventListener('click', () => {
-                const claimParams = new URLSearchParams({ claim: pName, delta: String(delta), reason, cid });
+                const claimParams = new URLSearchParams({ claim: pName, delta: String(actual), reason, cid });
                 const claimUrl = `${getStudioBaseUrl()}?${claimParams.toString()}`;
-                const msg = `[아빠스플랜 피스 적립 보고]\n${pName}가 [${reason}] 클리어해서 +${delta} 피스 획득! (내 폰 기준 총 ${total} ◆)\n아빠 폰 점수판에 자동 반영하기 👇\n${claimUrl}`;
+                const msg = `[아빠스플랜 피스 적립 보고]\n${pName}가 [${reason}] 클리어해서 +${actual} 피스 획득! (오늘 ${todayCnt}/${cap} ◆ · 총 ${total} ◆)\n아빠 폰 점수판에 자동 반영하기 👇\n${claimUrl}`;
                 window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
               });
             }
@@ -125,14 +156,23 @@
   // =========================================================================
   // GAME 1: 데블스 인디언 포커 PRO (카지노 테이블 · 20장 덱 카운팅 · 실시간 블러핑 이모티콘)
   // =========================================================================
-  function initPoker(root) {
+  function initPoker(root, lockedDiff = '') {
     const SUITS = ['♠', '♦', '♣', '♥'];
     const EMOTES = ['😏 자신있어', '🤨 블러핑 아냐?', '🔥 올인 가자', '🥶 떨리네...'];
+    const LEVELS = {
+      easy: { name: '초급 (20칩)', chips: 20 },
+      mid: { name: '중급 (15칩)', chips: 15 },
+      hard: { name: '데스매치 (10칩)', chips: 10 }
+    };
+    let levelKey = normDiff(lockedDiff) || 'easy';
+    const isLocked = Boolean(normDiff(lockedDiff));
+    function startChips() { return LEVELS[levelKey].chips; }
+
     let mode = 'online';
-    let chipsA = 20, chipsB = 20, pot = 0, round = 1;
-    let deck = [], usedCounts = {}; // 1~10 각 2장 = 20장 진짜 덱!
+    let chipsA = startChips(), chipsB = startChips(), pot = 0, round = 1;
+    let deck = [], usedCounts = {};
     let cardA = { num: 0, suit: '♠' }, cardB = { num: 0, suit: '♦' };
-    let phase = 'lobby'; // 'lobby' | 'bet' | 'reveal' | 'gameover'
+    let phase = 'lobby';
     let turn = 'A';
     let betA = 0, betB = 0, lastMsg = '', winnerSide = '';
     let emoteA = '', emoteB = '', showCounter = false;
@@ -192,7 +232,7 @@
     function hostHandleAction(who, action) {
       if (phase === 'reveal' && action === 'next') { hostStartRound(); return; }
       if (phase === 'gameover' && action === 'restart') {
-        chipsA = 20; chipsB = 20; round = 1; deck = buildDeck(); hostStartRound(); return;
+        chipsA = startChips(); chipsB = startChips(); round = 1; deck = buildDeck(); hostStartRound(); return;
       }
       if (phase !== 'bet' || turn !== who) return;
 
@@ -268,7 +308,7 @@
         conn = c;
         conn.on('open', () => {
           netStatus = '연결 완료! 실시간 대전 시작!';
-          chipsA = 20; chipsB = 20; round = 1; deck = buildDeck();
+          chipsA = startChips(); chipsB = startChips(); round = 1; deck = buildDeck();
           hostStartRound();
         });
         conn.on('data', d => {
@@ -345,7 +385,7 @@
     }
 
     function startSoloAI() {
-      cleanupPeer(); mode = 'ai'; chipsA = 20; chipsB = 20; round = 1; deck = buildDeck();
+      cleanupPeer(); mode = 'ai'; chipsA = startChips(); chipsB = startChips(); round = 1; deck = buildDeck();
       cardA = drawFromDeck(); cardB = drawFromDeck(); chipsA -= 1; chipsB -= 1; pot = 2;
       phase = 'bet'; lastMsg = '상대(AI)의 카드를 보고 베팅을 결정하세요!'; winnerSide = ''; emoteA = ''; emoteB = '';
       render();
@@ -366,7 +406,6 @@
       } else {
         const extra = action === 'allin' ? Math.min(chipsA, chipsB) : (action === 'raise2' ? Math.min(2, chipsA, chipsB) : (action === 'raise1' ? Math.min(1, chipsA, chipsB) : 0));
         chipsA -= extra; pot += extra;
-        // AI 심리전: 내 카드가 높고 세게 베팅하면 겁먹고 폴드할 수 있음!
         const aiFolds = (cardA.num >= 8 && extra >= 2 && Math.random() < 0.55) || (cardA.num === 10 && Math.random() < 0.6);
         if (aiFolds) {
           const pen = cardB.num === 10 ? Math.min(4, chipsB) : 0;
@@ -387,9 +426,9 @@
     }
 
     function buildRoomInviteUrl() {
-      const params = new URLSearchParams({ g: 'poker', room: roomCode });
-      if (activeMission) { params.set('ep', activeMission.ep); params.set('loc', activeMission.loc); }
-      return `${getPlayBaseUrl()}?${params.toString()}`;
+      const params = appendPieceParams({ g: 'poker', room: roomCode, diff: levelKey });
+      if (activeMission) { params.ep = activeMission.ep; params.loc = activeMission.loc; }
+      return `${getPlayBaseUrl()}?${new URLSearchParams(params).toString()}`;
     }
 
     function renderPokerCard(label, cardObj, visible, chips, isWinner, emote) {
@@ -424,9 +463,13 @@
     }
 
     function render() {
+      const diffBar = isLocked
+        ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 ${LEVELS[levelKey].name}</span>`
+        : `<div class="pills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-pk-lvl="${k}">${v.name}</button>`).join('')}</div>`;
+
       const modeBar = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-          <div style="font-size:12.5px; color:var(--muted);">20장(1~10 각 2장) 진짜 덱 카운팅 · 10 폴드 시 -4칩 페널티!</div>
+          ${diffBar}
           <div class="pills">
             <button class="pill ${mode === 'online' ? 'active' : ''}" id="pkModeOnline">📡 실시간 2인 (각자 폰)</button>
             <button class="pill ${mode === 'ai' ? 'active' : ''}" id="pkModeAI">🤖 혼자하기 (VS AI)</button>
@@ -434,13 +477,20 @@
         </div>
       `;
 
+      const bindDiffBar = () => {
+        root.querySelectorAll('[data-pk-lvl]').forEach(b => b.onclick = () => {
+          levelKey = b.dataset.pkLvl;
+          if (mode === 'ai') startSoloAI();
+          else render();
+        });
+      };
+
       if (mode === 'online' && phase === 'lobby') {
-        // CASE 1: 아이들이 아빠가 보낸 대전 링크(?match=XXXX)로 들어온 경우!
         if (matchCodeParam) {
           root.innerHTML = `
             ${modeBar}
             <div style="background:radial-gradient(circle at top,#14302a,#0b1322); border:2px solid var(--border-strong); border-radius:16px; padding:22px 16px; text-align:center;">
-              <div style="font-size:12px; font-weight:800; color:var(--gold-light); letter-spacing:0.1em;">ROOM #${esc(matchCodeParam)}</div>
+              <div style="font-size:12px; font-weight:800; color:var(--gold-light); letter-spacing:0.1em;">ROOM #${esc(matchCodeParam)} · ${LEVELS[levelKey].name}</div>
               <div style="font-size:19px; font-weight:900; color:#fff; margin:6px 0 8px;">🃏 YB vs YN 실시간 인디언 포커</div>
               <div style="font-size:13px; color:var(--muted); margin-bottom:18px;">본인 이름을 누르면 두 사람의 폰이 자동으로 연결됩니다!</div>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:340px; margin:0 auto;">
@@ -450,6 +500,7 @@
               ${netStatus ? `<div style="margin-top:14px; font-size:13.5px; font-weight:700; color:#8be4ff;">${esc(netStatus)}</div>` : ''}
             </div>
           `;
+          bindDiffBar();
           root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
           root.querySelector('#pkModeAI').onclick = startSoloAI;
           root.querySelector('#pkRoleYB').onclick = () => createOnlineRoom(matchCodeParam);
@@ -457,14 +508,13 @@
           return;
         }
 
-        // CASE 2: 아빠 스튜디오(index.html) — 아빠는 참여 안 하고 YB·YN 대전방 링크만 개설해 왓츠앱 공유!
         if (!window.APPAS_KIDS_MODE) {
           const previewCode = roomCode || String(Math.floor(1000 + Math.random() * 9000));
           roomCode = previewCode;
           root.innerHTML = `
             ${modeBar}
             <div style="background:radial-gradient(circle at top,#14302a,#0b1322); border:1.5px solid var(--border-strong); border-radius:16px; padding:20px; text-align:center;">
-              <div style="font-size:16px; font-weight:900; color:var(--gold-light); margin-bottom:6px;">🃏 YB vs YN 대전방 개설 (아빠 미참여)</div>
+              <div style="font-size:16px; font-weight:900; color:var(--gold-light); margin-bottom:6px;">🃏 YB vs YN 대전방 개설 (아빠 미참여 · ${LEVELS[levelKey].name})</div>
               <div style="font-size:13px; color:var(--muted); margin-bottom:14px;">아래 버튼으로 방 링크를 왓츠앱 단톡방에 보내면, <strong>YB와 YN이 각자 폰에서 링크를 눌러 둘이서 바로 실시간 대결</strong>합니다!</div>
               <div style="font-size:28px; font-weight:900; letter-spacing:0.18em; color:#f4dc8c; margin-bottom:12px;">ROOM #${roomCode}</div>
               <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
@@ -473,13 +523,14 @@
               </div>
             </div>
           `;
+          bindDiffBar();
           root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
           root.querySelector('#pkModeAI').onclick = startSoloAI;
           root.querySelector('#pkDadNewCode').onclick = () => { roomCode = String(Math.floor(1000 + Math.random() * 9000)); render(); };
           root.querySelector('#pkDadShareRoom').onclick = () => {
-            const params = appendPieceParams({ g: 'poker', match: roomCode });
+            const params = appendPieceParams({ g: 'poker', match: roomCode, diff: levelKey });
             const url = `${getPlayBaseUrl()}?${new URLSearchParams(params).toString()}`;
-            const msg = `[아빠스플랜 : YB vs YN 인디언 포커 실시간 대전!]\n방 번호: #${roomCode}\nYB, YN 둘 다 아래 링크를 눌러 각자 이름을 선택해 대결해라! 👇\n${url}`;
+            const msg = `[아빠스플랜 : YB vs YN 인디언 포커 실시간 대전!]\n난이도: ${GAME_DIFFS.poker[levelKey]}\n방 번호: #${roomCode}\nYB, YN 둘 다 아래 링크를 눌러 각자 이름을 선택해 대결해라! 👇\n${url}`;
             window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
           };
           return;
@@ -508,6 +559,7 @@
             ${inviteHtml}
           </div>
         `;
+        bindDiffBar();
         root.querySelector('#pkModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; render(); };
         root.querySelector('#pkModeAI').onclick = startSoloAI;
         root.querySelector('#pkCreateRoom').onclick = () => createOnlineRoom();
@@ -528,7 +580,6 @@
       const showB = phase === 'reveal' || phase === 'gameover' || mode === 'ai' || (mode === 'online' && myRole === 'A');
       const leftCards = (mode === 'online' && myRole === 'B') ? guestDeckLeft : deck.length;
 
-      // Card counting bar (how many of each 1~10 have already been revealed)
       const counterCells = Array.from({ length: 10 }, (_, idx) => {
         const n = idx + 1;
         const left = Math.max(0, 2 - (usedCounts[n] || 0));
@@ -603,6 +654,7 @@
         </div>
       `;
 
+      bindDiffBar();
       root.querySelector('#pkModeOnline').onclick = () => { cleanupPeer(); mode = 'online'; phase = 'lobby'; render(); };
       root.querySelector('#pkModeAI').onclick = startSoloAI;
       if (root.querySelector('#pkCheck')) root.querySelector('#pkCheck').onclick = () => sendMyAction('check');
@@ -629,13 +681,14 @@
   // =========================================================================
   // GAME 2: 데블스 지뢰찾기 (Minesweeper)
   // =========================================================================
-  function initMinesweeper(root) {
+  function initMinesweeper(root, lockedDiff = '') {
     const LEVELS = {
       easy: { name: '초급 (7×7)', size: 7, mines: 8 },
       mid: { name: '중급 (9×9)', size: 9, mines: 12 },
       hard: { name: '데스매치 (10×10)', size: 10, mines: 18 }
     };
-    let levelKey = 'easy';
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'easy';
     let size = 7, mineCount = 8;
     let board = [], revealed = [], flagged = [];
     let started = false, ended = false, won = false, flagMode = false;
@@ -693,7 +746,6 @@
         for (let i = 0; i < size; i++) for (let j = 0; j < size; j++) if (board[i][j] === -1) revealed[i][j] = true;
         render(); return;
       }
-      // BFS flood fill
       const q = [[r, c]];
       revealed[r][c] = true;
       while (q.length) {
@@ -708,7 +760,6 @@
           }
         }
       }
-      // Check win
       let safeOpen = 0;
       for (let i = 0; i < size; i++) for (let j = 0; j < size; j++) if (revealed[i][j] && board[i][j] !== -1) safeOpen++;
       if (safeOpen === size * size - mineCount) {
@@ -754,19 +805,21 @@
       if (ended && won) {
         banner = `
           <div style="text-align:center; padding:12px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px; margin-top:10px;">
-            <div style="font-weight:900; color:var(--gold-light); font-size:16px;">🎉 지뢰찾기 클리어! (${seconds}초)</div>
-            ${buildAwardBar('지뢰찾기 클리어')}
+            <div style="font-weight:900; color:var(--gold-light); font-size:16px;">🎉 지뢰찾기 ${LEVELS[levelKey].name} 클리어! (${seconds}초)</div>
+            ${buildAwardBar(`지뢰찾기 ${LEVELS[levelKey].name} 클리어`)}
           </div>
         `;
       } else if (ended && !won) {
         banner = `<div style="text-align:center; color:#ff9ca7; font-weight:800; margin-top:8px;">💥 지뢰를 밟았습니다! 다시 도전해 보세요.</div>`;
       }
 
+      const lvlUi = isLocked
+        ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 미션 난이도: ${LEVELS[levelKey].name}</span>`
+        : `<div class="pills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-lvl="${k}">${v.name}</button>`).join('')}</div>`;
+
       root.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-          <div class="pills">
-            ${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-lvl="${k}">${v.name}</button>`).join('')}
-          </div>
+          ${lvlUi}
           <div style="display:flex; gap:12px; font-size:13px; color:var(--gold-light); font-weight:800;">
             <span>💣 ${mineCount - flagCnt}</span>
             <span>⏱ <span id="msTimer">${seconds}초</span></span>
@@ -793,7 +846,7 @@
       bindAwardButtons(root);
     }
 
-    reset('easy');
+    reset(levelKey);
   }
 
   // =========================================================================
@@ -818,21 +871,34 @@
   }
 
   // =========================================================================
-  // GAME 3: 무한의 계단 PRO (실제 무한의 계단 조작법 & 아케이드 퀄리티)
+  // GAME 3: 무한의 계단 PRO (100층 · 150층 · 200층 난이도 시스템)
   // =========================================================================
-  function initStairs(root) {
-    const goalFloor = 50;
+  function initStairs(root, lockedDiff = '') {
+    const LEVELS = {
+      easy: { name: '초급 (100층)', goal: 100 },
+      mid: { name: '중급 (150층)', goal: 150 },
+      hard: { name: '데스매치 (200층)', goal: 200 }
+    };
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'easy';
+    let goalFloor = LEVELS[levelKey].goal;
+
+    const lvlBarHtml = isLocked
+      ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 미션 목표: ${LEVELS[levelKey].name}</span>`
+      : `<div class="pills" id="stLvlPills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-st-lvl="${k}">${v.name}</button>`).join('')}</div>`;
+
     root.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
-        <div style="font-size:12.5px; color:var(--muted);">
-          <strong>↩ 방향전환</strong>: 돌아서며 1칸 오르기 · <strong>▲ 오르기</strong>: 보는 방향으로 1칸 오르기
-        </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+        ${lvlBarHtml}
         <div style="display:flex; align-items:center; gap:10px;">
           <button class="btn btn-sm" id="stMuteBtn" style="padding:4px 9px;">🔊</button>
           <div style="font-size:14px; font-weight:800; color:var(--gold-light);">
-            <span id="stScore">0</span>층 · 최고 <span id="stBest">${gameRecords.stairsBest}</span>층
+            <span id="stScore">0</span> / <span id="stGoal">${goalFloor}</span>층 · 최고 <span id="stBest">${gameRecords.stairsBest}</span>층
           </div>
         </div>
+      </div>
+      <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+        <strong>↩ 방향전환</strong>: 돌아서며 1칸 오르기 · <strong>▲ 오르기</strong>: 보는 방향으로 1칸 오르기
       </div>
       <div style="background:#05070e; border:1px solid var(--border); border-radius:16px; padding:12px; display:flex; flex-direction:column; align-items:center;">
         <div style="width:100%; max-width:360px; height:12px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden; margin-bottom:10px; border:1px solid rgba(255,255,255,0.12);">
@@ -854,6 +920,7 @@
     const cv = root.querySelector('#stairsCanvas');
     const c = cv.getContext('2d');
     const scoreEl = root.querySelector('#stScore');
+    const goalEl = root.querySelector('#stGoal');
     const bestEl = root.querySelector('#stBest');
     const energyEl = root.querySelector('#stEnergy');
     const overBox = root.querySelector('#stOverBox');
@@ -864,8 +931,18 @@
       muteBtn.textContent = soundMuted ? '🔇' : '🔊';
     };
 
+    root.querySelectorAll('[data-st-lvl]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        levelKey = btn.dataset.stLvl;
+        goalFloor = LEVELS[levelKey].goal;
+        goalEl.textContent = goalFloor;
+        root.querySelectorAll('[data-st-lvl]').forEach(x => x.classList.toggle('active', x.dataset.stLvl === levelKey));
+        resetStairs();
+      });
+    });
+
     let stairs = [];
-    let idx = 0, dir = 1; // 1 = 오른쪽, -1 = 왼쪽
+    let idx = 0, dir = 1;
     let running = false, dead = false, energy = 100;
     let camX = 0, camY = 0;
     let jumpAnim = 0, fallY = 0, legFlip = 0;
@@ -880,7 +957,6 @@
       let last = stairs[stairs.length - 1];
       let d = stairs.length > 1 ? (stairs[stairs.length - 1].x - stairs[stairs.length - 2].x) : 1;
       for (let k = 0; k < count; k++) {
-        // 처음 3칸은 무조건 오른쪽으로 직진해 리듬을 쉽게 잡도록 설계
         if (stairs.length <= 3) d = 1;
         else if (Math.random() < 0.36) d *= -1;
         last = { x: last.x + d, y: last.y + 1 };
@@ -890,7 +966,7 @@
 
     function resetStairs() {
       stairs = [{ x: 0, y: 0 }];
-      generateMore(300);
+      generateMore(320);
       idx = 0; dir = 1; running = false; dead = false; energy = 100;
       camX = 0; camY = 0; jumpAnim = 0; fallY = 0; legFlip = 0;
       particles = []; popups = [];
@@ -924,7 +1000,7 @@
       overBox.innerHTML = `
         <div style="text-align:center; padding:14px; background:${cleared ? 'var(--gold-dim)' : 'rgba(217,72,88,0.16)'}; border:1px solid ${cleared ? 'var(--border-strong)' : 'rgba(217,72,88,0.45)'}; border-radius:12px;">
           <div style="font-weight:900; color:${cleared ? 'var(--gold-light)' : '#ff9ca7'}; font-size:16px;">${reason} · 최종 ${idx}층</div>
-          ${cleared ? buildAwardBar(`무한의 계단 ${idx}층 돌파`) : `<div style="font-size:12px; color:var(--muted); margin-top:4px;">${goalFloor}층에 도달하면 미션 클리어!</div>`}
+          ${cleared ? buildAwardBar(`무한의 계단 ${goalFloor}층 돌파`) : `<div style="font-size:12px; color:var(--muted); margin-top:4px;">목표 ${goalFloor}층에 도달하면 미션 클리어!</div>`}
           <button class="btn btn-primary btn-sm" id="stRetry" style="margin-top:10px;">다시 도전</button>
         </div>
       `;
@@ -964,49 +1040,45 @@
         bestEl.textContent = idx;
         saveRecords();
       }
-      if (activeMission && activeMission.g === 'stairs' && idx >= goalFloor) {
+      if (idx >= goalFloor && activeMission && activeMission.g === 'stairs') {
         die(`🎉 목표 ${goalFloor}층 돌파!`);
         return;
       }
-      if (idx > stairs.length - 60) generateMore(150);
+      if (idx === goalFloor) {
+        popups.push({ text: `🏆 ${goalFloor}층 목표 달성!`, y: 410, life: 1.8, color: '#f4dc8c' });
+      }
+      if (idx > stairs.length - 60) generateMore(160);
     }
 
     function drawCharacter(x, y, facing, bounce, leg) {
       c.save();
       c.translate(x, y - bounce * 22);
-      c.scale(facing, 1); // 오른쪽(+1) / 왼쪽(-1) 완전 반전!
+      c.scale(facing, 1);
 
-      // 그림자
       c.fillStyle = 'rgba(0,0,0,0.35)';
       c.beginPath(); c.ellipse(0, 26 + bounce * 18, 22, 7, 0, 0, Math.PI * 2); c.fill();
 
-      // 다리 (달리기 교차 모션)
       c.strokeStyle = '#d4af37'; c.lineWidth = 7; c.lineCap = 'round';
       const stride = leg ? 10 : -10;
       c.beginPath(); c.moveTo(-4, 10); c.lineTo(-4 + stride, 24); c.stroke();
       c.beginPath(); c.moveTo(4, 10); c.lineTo(4 - stride, 24); c.stroke();
 
-      // 망토 (뒤로 휘날림)
       c.fillStyle = '#d94858';
       c.beginPath();
       c.moveTo(-8, -14); c.lineTo(-28 - bounce * 6, 8); c.lineTo(-10, 12);
       c.closePath(); c.fill();
 
-      // 몸통 (골드 수트)
       c.fillStyle = '#1d2948';
       c.strokeStyle = '#f4dc8c'; c.lineWidth = 3;
       c.beginPath(); c.roundRect(-13, -16, 26, 28, 8); c.fill(); c.stroke();
 
-      // 머리
       c.fillStyle = '#ffe0bd';
       c.beginPath(); c.arc(2, -28, 15, 0, Math.PI * 2); c.fill();
 
-      // 모자/헤어 + 앞챙 (바라보는 방향 명확!)
       c.fillStyle = '#d4af37';
       c.beginPath(); c.arc(1, -32, 15, Math.PI, Math.PI * 2); c.fill();
-      c.fillRect(0, -34, 22, 6); // 앞챙!
+      c.fillRect(0, -34, 22, 6);
 
-      // 눈 (바라보는 쪽을 향함)
       c.fillStyle = '#0b0e17';
       c.beginPath(); c.arc(9, -27, 3, 0, Math.PI * 2); c.fill();
       c.fillStyle = '#fff';
@@ -1020,7 +1092,7 @@
       lastTime = now;
 
       if (running && !dead) {
-        const drain = (17 + Math.min(36, idx * 0.42)) * dt;
+        const drain = (16 + Math.min(28, idx * 0.16)) * dt;
         energy -= drain;
         if (energy <= 0) { energy = 0; energyEl.style.width = '0%'; die('시간 초과!'); }
         else energyEl.style.width = energy + '%';
@@ -1032,14 +1104,12 @@
       if (jumpAnim > 0) jumpAnim = Math.max(0, jumpAnim - dt * 7);
       if (dead) fallY = Math.min(260, fallY + dt * 520);
 
-      // 1. 고도에 따라 변하는 하늘 배경
-      const alt = Math.min(1, idx / 60);
+      const alt = Math.min(1, idx / goalFloor);
       const bg = c.createLinearGradient(0, 0, 0, 800);
       bg.addColorStop(0, alt > 0.5 ? '#04030d' : '#0b132b');
       bg.addColorStop(1, alt > 0.5 ? '#1c1038' : '#1b2645');
       c.fillStyle = bg; c.fillRect(0, 0, 720, 800);
 
-      // 별 반짝임
       stars.forEach(s => {
         s.tw += dt * 3;
         const a = 0.25 + 0.55 * Math.abs(Math.sin(s.tw));
@@ -1047,37 +1117,31 @@
         c.beginPath(); c.arc(s.x, (s.y + camY * 14) % 720, s.r, 0, Math.PI * 2); c.fill();
       });
 
-      // 2. 3D 입체 계단 렌더링
       const originX = 360, originY = 590, stepW = 92, stepH = 54;
       for (let i = Math.max(0, idx - 4); i < Math.min(stairs.length, idx + 13); i++) {
         const st = stairs[i];
         const sx = originX + (st.x - camX) * stepW;
         const sy = originY - (st.y - camY) * stepH;
         const isMilestone = i > 0 && i % 10 === 0;
-        const isGoal = activeMission && activeMission.g === 'stairs' && i === goalFloor;
+        const isGoal = i === goalFloor;
 
-        // 입체 앞면(두께)
         c.fillStyle = isGoal ? '#992233' : (isMilestone ? '#1e6e53' : '#18223d');
         c.beginPath(); c.roundRect(sx - 44, sy + 12, 88, 22, 6); c.fill();
 
-        // 계단 윗면
         c.fillStyle = isGoal ? '#ff4d6d' : (i === idx ? '#f4dc8c' : (isMilestone ? '#45d9a5' : '#324473'));
         c.strokeStyle = 'rgba(255,255,255,0.28)'; c.lineWidth = 2;
         c.beginPath(); c.roundRect(sx - 44, sy, 88, 18, 6); c.fill(); c.stroke();
 
-        // 10층마다 층수 표지
         if (isMilestone || isGoal) {
           c.fillStyle = '#fff'; c.font = '900 20px sans-serif'; c.textAlign = 'center';
           c.fillText(isGoal ? `GOAL ${i}` : `${i}F`, sx, sy - 8);
         }
       }
 
-      // 3. 캐릭터
       const px = originX + (cur.x - camX) * stepW;
       const py = originY - (cur.y - camY) * stepH - 26 + fallY;
       drawCharacter(px, py, dir, Math.sin(jumpAnim * Math.PI), legFlip);
 
-      // 4. 파티클 & 팝업
       particles = particles.filter(p => p.life > 0);
       particles.forEach(p => {
         p.x += p.vx; p.y += p.vy; p.vy += 0.35; p.life -= dt * 2.4;
@@ -1096,7 +1160,6 @@
       });
       c.globalAlpha = 1;
 
-      // 상단 대형 층수 워터마크
       c.fillStyle = 'rgba(255,255,255,0.12)';
       c.font = '900 84px sans-serif'; c.textAlign = 'center';
       c.fillText(`${idx}`, 360, 110);
@@ -1109,7 +1172,7 @@
 
     window.addEventListener('keydown', e => {
       const tab = document.getElementById('tab-games');
-      if (!tab || !tab.classList.contains('active')) return;
+      if (tab && !tab.classList.contains('active')) return;
       const sub = root.closest('.game-subpanel');
       if (!sub || !sub.classList.contains('active')) return;
       if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowRight' || e.code === 'KeyD') { e.preventDefault(); step(false); }
@@ -1120,16 +1183,26 @@
   }
 
   // =========================================================================
-  // GAME 4: 🧠 데블스 숫자야구 (3자리 두뇌 추리 — 아이폰 전용 숫자 패드)
+  // GAME 4: 🧠 데블스 숫자야구 (3자리 8회 · 3자리 6회 · 4자리 8회)
   // =========================================================================
-  function initBaseball(root) {
+  function initBaseball(root, lockedDiff = '') {
+    const LEVELS = {
+      easy: { name: '초급 (3자리 · 8회)', digits: 3, tries: 8 },
+      mid: { name: '중급 (3자리 · 6회)', digits: 3, tries: 6 },
+      hard: { name: '데스매치 (4자리 · 8회)', digits: 4, tries: 8 }
+    };
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'easy';
     let secret = [], history = [], input = [], ended = false, won = false;
-    const MAX_TRIES = 8;
 
-    function reset() {
+    function curCfg() { return LEVELS[levelKey]; }
+
+    function reset(key) {
+      if (key) levelKey = key;
+      const { digits } = curCfg();
       const pool = [0,1,2,3,4,5,6,7,8,9];
       secret = [];
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < digits; i++) {
         const r = Math.floor(Math.random() * pool.length);
         secret.push(pool.splice(r, 1)[0]);
       }
@@ -1138,18 +1211,19 @@
     }
 
     function submitGuess() {
-      if (ended || input.length !== 3) return;
+      const { digits, tries } = curCfg();
+      if (ended || input.length !== digits) return;
       let s = 0, b = 0;
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < digits; i++) {
         if (input[i] === secret[i]) s++;
         else if (secret.includes(input[i])) b++;
       }
       history.unshift({ guess: input.join(' '), s, b, turn: history.length + 1 });
       input = [];
-      if (s === 3) {
+      if (s === digits) {
         ended = true; won = true;
         playTone(880, 0.18, 'sine', 0.16);
-      } else if (history.length >= MAX_TRIES) {
+      } else if (history.length >= tries) {
         ended = true; won = false;
         playTone(180, 0.22, 'sawtooth', 0.12);
       } else {
@@ -1159,8 +1233,10 @@
     }
 
     function render() {
-      const slots = [0, 1, 2].map(i => `
-        <div style="width:58px; height:64px; border-radius:12px; background:#0b1020; border:2px solid ${input[i] !== undefined ? '#f4dc8c' : 'rgba(255,255,255,0.16)'}; display:grid; place-items:center; font-size:30px; font-weight:900; color:#fff;">
+      const { digits, tries, name } = curCfg();
+      const slotW = digits === 4 ? 52 : 58;
+      const slots = Array.from({ length: digits }, (_, i) => `
+        <div style="width:${slotW}px; height:64px; border-radius:12px; background:#0b1020; border:2px solid ${input[i] !== undefined ? '#f4dc8c' : 'rgba(255,255,255,0.16)'}; display:grid; place-items:center; font-size:28px; font-weight:900; color:#fff;">
           ${input[i] !== undefined ? input[i] : ''}
         </div>
       `).join('');
@@ -1173,7 +1249,7 @@
       const rows = history.map(h => `
         <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 14px; background:var(--panel-2); border:1px solid rgba(255,255,255,0.08); border-radius:10px;">
           <span style="font-size:12px; color:var(--muted);">#${h.turn}</span>
-          <strong style="font-size:18px; letter-spacing:0.2em; color:#fff;">${h.guess}</strong>
+          <strong style="font-size:18px; letter-spacing:0.18em; color:#fff;">${h.guess}</strong>
           <div style="display:flex; gap:6px;">
             ${h.s === 0 && h.b === 0
               ? '<span style="padding:3px 9px; border-radius:999px; background:rgba(217,72,88,0.2); color:#ff9ca7; font-size:12px; font-weight:800;">OUT</span>'
@@ -1189,7 +1265,7 @@
         banner = `
           <div style="text-align:center; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px; margin-bottom:12px;">
             <div style="font-size:17px; font-weight:900; color:var(--gold-light);">🎯 ${history.length}번 만에 정답(${secret.join('')}) 추리 성공!</div>
-            ${buildAwardBar('숫자야구 클리어')}
+            ${buildAwardBar(`숫자야구 ${name} 클리어`)}
             <button class="btn btn-sm" id="bbReset" style="margin-top:10px;">새 문제</button>
           </div>
         `;
@@ -1202,40 +1278,53 @@
         `;
       }
 
+      const lvlUi = isLocked
+        ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 미션 난이도: ${name}</span>`
+        : `<div class="pills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-bb-lvl="${k}">${v.name}</button>`).join('')}</div>`;
+
       root.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
-          <div style="font-size:13px; color:var(--muted);">서로 다른 3자리 숫자 추리! <strong>S</strong>=숫자·자리 일치, <strong>B</strong>=숫자만 일치</div>
-          <div style="font-size:13px; font-weight:800; color:var(--gold-light);">남은 기회: ${MAX_TRIES - history.length} / ${MAX_TRIES}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+          ${lvlUi}
+          <div style="font-size:13px; font-weight:800; color:var(--gold-light);">남은 기회: ${tries - history.length} / ${tries}</div>
         </div>
+        <div style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">서로 다른 ${digits}자리 숫자 추리! <strong>S</strong>=숫자·자리 일치, <strong>B</strong>=숫자만 일치</div>
         ${banner}
         <div style="display:flex; justify-content:center; gap:10px; margin-bottom:12px;">${slots}</div>
         <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; max-width:340px; margin:0 auto 10px;">${pad}</div>
         <div style="display:flex; gap:8px; max-width:340px; margin:0 auto 16px;">
           <button class="btn" id="bbBack" style="flex:1;">⌫ 지우기</button>
-          <button class="btn btn-primary" id="bbSubmit" style="flex:2;" ${input.length !== 3 || ended ? 'disabled' : ''}>확인 (제출)</button>
+          <button class="btn btn-primary" id="bbSubmit" style="flex:2;" ${input.length !== digits || ended ? 'disabled' : ''}>확인 (제출)</button>
         </div>
         <div style="display:flex; flex-direction:column; gap:7px; max-width:360px; margin:0 auto;">${rows}</div>
       `;
 
+      root.querySelectorAll('[data-bb-lvl]').forEach(b => b.onclick = () => reset(b.dataset.bbLvl));
       root.querySelectorAll('[data-num]').forEach(b => b.onclick = () => {
-        if (ended || input.length >= 3) return;
+        if (ended || input.length >= digits) return;
         const n = parseInt(b.dataset.num, 10);
         if (!input.includes(n)) { input.push(n); playTone(440 + n * 30, 0.04); render(); }
       });
       root.querySelector('#bbBack').onclick = () => { input.pop(); render(); };
       root.querySelector('#bbSubmit').onclick = submitGuess;
-      if (root.querySelector('#bbReset')) root.querySelector('#bbReset').onclick = reset;
+      if (root.querySelector('#bbReset')) root.querySelector('#bbReset').onclick = () => reset(levelKey);
       bindAwardButtons(root);
     }
 
-    reset();
+    reset(levelKey);
   }
 
   // =========================================================================
-  // GAME 5: ⚡ 데블스 메모리 패턴 (중급 — 4×4 16칸 · 가속 재생 · 4~5R 역순 기믹!)
+  // GAME 5: ⚡ 데블스 메모리 패턴 (초급 4R · 중급 5R 역순 · 데스매치 6R 고속 역순)
   // =========================================================================
-  function initMemory(root) {
-    const TARGET_ROUND = 5; // 1R(4칸) → 2R(5칸) → 3R(6칸) → 4R(7칸 역순!) → 5R(8칸 역순!)
+  function initMemory(root, lockedDiff = '') {
+    const LEVELS = {
+      easy: { name: '초급 (4라운드)', target: 4, revFrom: 99, startLen: 3, speed: 1.05 },
+      mid: { name: '중급 (5R · 역순)', target: 5, revFrom: 4, startLen: 4, speed: 1.0 },
+      hard: { name: '데스매치 (6R · 고속 역순)', target: 6, revFrom: 4, startLen: 4, speed: 0.78 }
+    };
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'mid';
+
     const FREQS = [
       262, 294, 330, 349,
       392, 440, 494, 523,
@@ -1252,7 +1341,8 @@
     let round = 1, seq = [], userIdx = 0, status = 'idle', litTile = -1;
     let lives = 2, timeLeft = 15, timerId = null;
 
-    function isReverseRound() { return round >= 4; }
+    function curCfg() { return LEVELS[levelKey]; }
+    function isReverseRound() { return round >= curCfg().revFrom; }
     function clearTimer() { clearInterval(timerId); timerId = null; }
 
     function startInputTimer() {
@@ -1273,7 +1363,8 @@
     function startChallenge() {
       clearTimer();
       round = 1; lives = 2; seq = [];
-      for (let i = 0; i < 4; i++) seq.push(Math.floor(Math.random() * 16));
+      const startLen = curCfg().startLen;
+      for (let i = 0; i < startLen; i++) seq.push(Math.floor(Math.random() * 16));
       playSequence();
     }
 
@@ -1286,8 +1377,9 @@
     function playSequence() {
       clearTimer();
       status = 'showing'; userIdx = 0; litTile = -1; render();
-      const stepMs = Math.max(340, 520 - round * 35);
-      const onMs = Math.max(220, 340 - round * 25);
+      const spd = curCfg().speed;
+      const stepMs = Math.round(Math.max(260, (520 - round * 35) * spd));
+      const onMs = Math.round(Math.max(170, (340 - round * 25) * spd));
       seq.forEach((tile, i) => {
         setTimeout(() => {
           litTile = tile; playTone(FREQS[tile], 0.18, 'sine', 0.15); render();
@@ -1330,7 +1422,7 @@
       userIdx++;
       if (userIdx === seq.length) {
         clearTimer();
-        if (round >= TARGET_ROUND) {
+        if (round >= curCfg().target) {
           status = 'win';
           playTone(880, 0.22, 'sine', 0.18);
           render();
@@ -1343,16 +1435,22 @@
     }
 
     function render(errReason = '') {
+      const cfg = curCfg();
       const rev = isReverseRound();
+      const revNote = cfg.revFrom <= cfg.target ? `${cfg.revFrom}~${cfg.target}라운드는 거꾸로(REVERSE) 눌러야 합니다.` : '본 순서대로 4라운드까지 정확히 누르세요!';
       const msgMap = {
-        idle: '4×4(16칸) 중급 챌린지! 4~5라운드는 거꾸로(REVERSE) 눌러야 합니다.',
+        idle: `4×4(16칸) ${cfg.name}! ${revNote}`,
         showing: rev ? `🔄 [역순 라운드!] 패턴(${seq.length}칸)을 보고 거꾸로 외우세요!` : `👀 패턴(${seq.length}칸)을 잘 기억하세요...`,
         input: rev ? `🔄 거꾸로(역순) 누르세요! (${userIdx} / ${seq.length})` : `👆 본 순서대로 누르세요! (${userIdx} / ${seq.length})`,
         retry: `${errReason} 남은 목숨 ❤️ 1개 — 패턴을 다시 보여줍니다!`,
         between: `✨ ${round}라운드 통과! 다음 라운드는 더 빨라집니다...`,
-        win: `🏆 중급 4×4 메모리 패턴 ${TARGET_ROUND}라운드 완벽 클리어!`,
+        win: `🏆 4×4 메모리 패턴 ${cfg.name} 완벽 클리어!`,
         fail: `${errReason || '💥 실패!'} (${round}라운드에서 탈락)`
       };
+
+      const lvlUi = isLocked
+        ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 미션 난이도: ${cfg.name}</span>`
+        : `<div class="pills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-mem-lvl="${k}">${v.name}</button>`).join('')}</div>`;
 
       let grid = `<div style="display:grid; grid-template-columns:repeat(4, 72px); gap:8px; justify-content:center; margin:14px auto;">`;
       for (let i = 0; i < 16; i++) {
@@ -1370,12 +1468,12 @@
 
       let footer = '';
       if (status === 'idle' || status === 'fail') {
-        footer = `<div style="text-align:center;"><button class="btn btn-primary" id="memStart">${status === 'fail' ? '다시 도전하기' : '4×4 중급 챌린지 시작'}</button></div>`;
+        footer = `<div style="text-align:center;"><button class="btn btn-primary" id="memStart">${status === 'fail' ? '다시 도전하기' : `${cfg.name} 시작`}</button></div>`;
       } else if (status === 'win') {
         footer = `
           <div style="text-align:center; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px;">
             <div style="font-size:17px; font-weight:900; color:var(--gold-light);">⚡ 데블스 기억력 테스트 통과!</div>
-            ${buildAwardBar('메모리 패턴 중급 클리어')}
+            ${buildAwardBar(`메모리 패턴 ${cfg.name} 클리어`)}
             <button class="btn btn-sm" id="memStart" style="margin-top:10px;">다시 하기</button>
           </div>
         `;
@@ -1383,12 +1481,13 @@
 
       root.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
-          <div style="font-size:13px; color:${rev ? '#ff9ca7' : 'var(--gold-light)'}; font-weight:800;">${msgMap[status]}</div>
+          ${lvlUi}
           <div style="display:flex; gap:10px; font-size:13px; font-weight:800; color:var(--muted);">
             <span>${'❤️'.repeat(lives)}${'🖤'.repeat(2 - lives)}</span>
-            <span>R${round} / ${TARGET_ROUND}</span>
+            <span>R${round} / ${cfg.target}</span>
           </div>
         </div>
+        <div style="font-size:13px; color:${rev ? '#ff9ca7' : 'var(--gold-light)'}; font-weight:800; margin-bottom:8px;">${msgMap[status]}</div>
         <div style="width:100%; max-width:312px; height:7px; margin:0 auto 6px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
           <div id="memTimerBar" style="height:100%; width:${status === 'input' ? Math.max(0, (timeLeft / 15) * 100) : 100}%; background:linear-gradient(90deg,#d94858,#f4dc8c); transition:width 0.1s linear;"></div>
         </div>
@@ -1396,6 +1495,9 @@
         ${footer}
       `;
 
+      root.querySelectorAll('[data-mem-lvl]').forEach(b => b.onclick = () => {
+        clearTimer(); levelKey = b.dataset.memLvl; round = 1; lives = 2; status = 'idle'; seq = []; render();
+      });
       root.querySelectorAll('[data-tile]').forEach(b => {
         b.addEventListener('pointerdown', e => { e.preventDefault(); tapTile(parseInt(b.dataset.tile, 10)); });
       });
@@ -1407,28 +1509,34 @@
   }
 
   // =========================================================================
-  // GAME 6: 🌈 데블스 컬러링크 (Color Link — 네온 파이프 100% 연결 퍼즐)
+  // GAME 6: 🌈 데블스 컬러링크 (6×6 초급 · 7×7 중급 · 8×8 데스매치)
   // =========================================================================
-  function initColorLink(root) {
-    const PALETTE = ['#ff5268', '#38bdf8', '#45d9a5', '#f4d25c', '#c084fc', '#fb923c', '#f472b6'];
+  function initColorLink(root, lockedDiff = '') {
+    const PALETTE = ['#ff5268', '#38bdf8', '#45d9a5', '#f4d25c', '#c084fc', '#fb923c', '#f472b6', '#2dd4bf'];
+    const LEVELS = {
+      easy: '초급 (6×6)',
+      mid: '중급 (7×7)',
+      hard: '데스매치 (8×8)'
+    };
     const PUZZLES = {
       easy: [
-        { size: 5, pairs: [[[0,0],[3,2]], [[0,4],[3,3]], [[1,1],[4,0]], [[1,4],[4,3]], [[2,1],[4,2]]] },
-        { size: 5, pairs: [[[0,0],[2,2]], [[1,2],[1,4]], [[1,0],[3,1]], [[1,3],[3,2]], [[2,4],[4,0]]] },
-        { size: 5, pairs: [[[0,0],[4,0]], [[1,1],[1,3]], [[0,4],[4,3]], [[1,2],[4,1]], [[2,3],[4,2]]] }
-      ],
-      mid: [
         { size: 6, pairs: [[[0,0],[3,2]], [[0,5],[4,3]], [[2,2],[3,0]], [[1,5],[5,3]], [[2,1],[4,0]], [[5,0],[4,2]]] },
         { size: 6, pairs: [[[0,0],[5,1]], [[1,1],[2,4]], [[0,5],[3,4]], [[1,3],[4,1]], [[2,3],[4,5]], [[3,2],[5,5]]] }
       ],
+      mid: [
+        { size: 7, pairs: [[[0,0],[3,2]], [[2,4],[2,6]], [[2,2],[4,0]], [[1,5],[4,3]], [[2,1],[6,1]], [[3,6],[4,2]], [[6,2],[5,6]]] },
+        { size: 7, pairs: [[[0,0],[2,5]], [[0,6],[5,5]], [[1,4],[3,0]], [[2,1],[4,5]], [[3,1],[4,4]], [[4,0],[5,2]], [[6,2],[6,6]]] }
+      ],
       hard: [
-        { size: 7, pairs: [[[0,0],[3,2]], [[2,4],[2,6]], [[2,2],[4,0]], [[1,5],[4,3]], [[2,1],[6,1]], [[3,6],[4,2]], [[6,2],[5,6]]] }
+        { size: 8, pairs: [[[0,0],[1,6]], [[0,7],[6,6]], [[1,5],[4,0]], [[2,1],[4,6]], [[3,1],[5,6]], [[4,1],[6,5]], [[5,0],[5,3]], [[6,3],[7,7]]] },
+        { size: 8, pairs: [[[0,0],[7,1]], [[0,1],[2,7]], [[1,1],[7,2]], [[1,6],[4,2]], [[3,7],[7,3]], [[2,6],[5,2]], [[3,6],[6,3]], [[3,4],[5,5]]] }
       ]
     };
 
-    let levelKey = 'easy';
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'easy';
     let puzzleIdx = 0;
-    let size = 5;
+    let size = 6;
     let endpoints = [];
     let epMap = {};
     let paths = {};
@@ -1653,7 +1761,7 @@
           ctx.strokeStyle = 'rgba(212,175,55,0.2)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.roundRect(x + 3, y + 3, cell - 6, cell - 6, 10);
+          ctx.roundRect(x + 2.5, y + 2.5, cell - 5, cell - 5, 8);
           ctx.fill(); ctx.stroke();
         }
       }
@@ -1709,13 +1817,17 @@
     }
 
     function renderShell() {
+      const lvlUi = isLocked
+        ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 미션 난이도: ${LEVELS[levelKey]}</span>`
+        : `<div class="pills">
+            <button class="pill ${levelKey === 'easy' ? 'active' : ''}" data-cl-lvl="easy">초급 (6×6)</button>
+            <button class="pill ${levelKey === 'mid' ? 'active' : ''}" data-cl-lvl="mid">중급 (7×7)</button>
+            <button class="pill ${levelKey === 'hard' ? 'active' : ''}" data-cl-lvl="hard">데스매치 (8×8)</button>
+          </div>`;
+
       root.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-          <div class="pills">
-            <button class="pill ${levelKey === 'easy' ? 'active' : ''}" data-cl-lvl="easy">초급 (5×5)</button>
-            <button class="pill ${levelKey === 'mid' ? 'active' : ''}" data-cl-lvl="mid">중급 (6×6)</button>
-            <button class="pill ${levelKey === 'hard' ? 'active' : ''}" data-cl-lvl="hard">데스매치 (7×7)</button>
-          </div>
+          ${lvlUi}
           <div id="clStat" style="font-size:13px; font-weight:800; color:var(--gold-light);">연결 0/${endpoints.length} · 채움 0%</div>
         </div>
         <div id="clTip" style="font-size:12.5px; color:var(--muted); margin-bottom:10px; text-align:center;">
@@ -1744,11 +1856,11 @@
       updateStatus();
     }
 
-    loadPuzzle('easy', false);
+    loadPuzzle(levelKey, false);
   }
 
   // =========================================================================
-  // GAME MISSION SHARE CARD (Dad Studio)
+  // GAME MISSION SHARE CARD (Dad Studio — 게임 + 난이도 선택 후 전송!)
   // =========================================================================
   function buildMissionShareCard() {
     return `
@@ -1761,20 +1873,30 @@
           </div>
         </div>
         <div class="field">
-          <textarea id="gmRawPaste" rows="2" placeholder="제미나이가 준 게임 미션 텍스트(게임/질문/정답)를 붙여넣고 [자동 채우기]를 누르세요."></textarea>
+          <textarea id="gmRawPaste" rows="2" placeholder="제미나이가 준 게임 미션 텍스트(게임/난이도/질문/정답)를 붙여넣고 [자동 채우기]를 누르세요."></textarea>
         </div>
-        <div class="row-3 field">
+        <div class="row-2 field">
           <div>
             <label>미션 게임</label>
             <select id="gmGame">
-              <option value="mines">💣 지뢰찾기 클리어</option>
               <option value="colorlink">🌈 컬러링크 (100% 연결)</option>
-              <option value="stairs">🏃‍♂️ 무한의 계단 (50층 돌파)</option>
-              <option value="baseball">🧠 숫자야구 (3자리 추리)</option>
-              <option value="memory">⚡ 메모리 패턴 (5라운드)</option>
+              <option value="stairs">🏃‍♂️ 무한의 계단 (층수 돌파)</option>
+              <option value="mines">💣 지뢰찾기 클리어</option>
+              <option value="baseball">🧠 숫자야구 (숫자 추리)</option>
+              <option value="memory">⚡ 메모리 패턴 (기억력)</option>
               <option value="poker">🃏 인디언 포커 실시간 대전</option>
             </select>
           </div>
+          <div>
+            <label>난이도 선택 (아이들 폰에 고정 적용)</label>
+            <select id="gmDiff">
+              <option value="easy">초급</option>
+              <option value="mid" selected>중급</option>
+              <option value="hard">데스매치</option>
+            </select>
+          </div>
+        </div>
+        <div class="row-2 field">
           <div>
             <label>질문 / 미션 제목</label>
             <input type="text" id="gmEp" value="오늘 아빠가 기다리는 곳은?" placeholder="예: 오늘 아빠가 기다리는 곳은?" />
@@ -1795,9 +1917,24 @@
 
   function bindMissionShareCard(container) {
     const selGame = container.querySelector('#gmGame');
+    const selDiff = container.querySelector('#gmDiff');
     const inpEp = container.querySelector('#gmEp');
     const inpLoc = container.querySelector('#gmLocation');
     const rawPaste = container.querySelector('#gmRawPaste');
+
+    function syncDiffOptions() {
+      const g = selGame.value;
+      const prev = selDiff.value || 'mid';
+      const labels = GAME_DIFFS[g] || { easy: '초급', mid: '중급', hard: '데스매치' };
+      selDiff.innerHTML = `
+        <option value="easy">${labels.easy}</option>
+        <option value="mid">${labels.mid}</option>
+        <option value="hard">${labels.hard}</option>
+      `;
+      selDiff.value = (prev === 'easy' || prev === 'mid' || prev === 'hard') ? prev : 'mid';
+    }
+    selGame.addEventListener('change', syncDiffOptions);
+    syncDiffOptions();
 
     function parseGamePaste(raw) {
       const txt = (raw || '').trim();
@@ -1808,6 +1945,11 @@
       else if (/메모리|패턴|기억|memory/i.test(txt)) selGame.value = 'memory';
       else if (/포커|카드|poker/i.test(txt)) selGame.value = 'poker';
       else if (/지뢰|mines/i.test(txt)) selGame.value = 'mines';
+      syncDiffOptions();
+
+      if (/데스매치|상급|어려움|hard|8\s*[x×]\s*8|200\s*층|4\s*자리/i.test(txt)) selDiff.value = 'hard';
+      else if (/중급|보통|mid|7\s*[x×]\s*7|150\s*층/i.test(txt)) selDiff.value = 'mid';
+      else if (/초급|쉬움|easy|6\s*[x×]\s*6|100\s*층/i.test(txt)) selDiff.value = 'easy';
 
       const qMatch = txt.match(/(?:질문|제목|에피소드|미션)\s*[:：]\s*(.+)/);
       if (qMatch) inpEp.value = qMatch[1].replace(/\*\*/g, '').trim();
@@ -1835,17 +1977,19 @@
 
     function makeLinkAndMsg() {
       const g = selGame.value;
+      const diff = selDiff.value || 'mid';
+      const diffLabel = (GAME_DIFFS[g] && GAME_DIFFS[g][diff]) || diff;
       const ep = inpEp.value.trim() || '오늘의 비밀 미션';
       const loc = inpLoc.value.trim() || '글로리아 정문 앞';
       const names = {
-        mines: '💣 지뢰찾기를 클리어하면',
-        colorlink: '🌈 컬러링크를 100% 연결해 클리어하면',
-        stairs: '🏃‍♂️ 무한의 계단 50층을 돌파하면',
-        baseball: '🧠 숫자야구 3자리 추리에 성공하면',
-        memory: '⚡ 메모리 패턴 5라운드를 클리어하면',
-        poker: '🃏 인디언 포커 실시간 대전에서 승리하면'
+        mines: `💣 지뢰찾기 [${diffLabel}]를 클리어하면`,
+        colorlink: `🌈 컬러링크 [${diffLabel}]를 100% 연결해 클리어하면`,
+        stairs: `🏃‍♂️ 무한의 계단 [${diffLabel}]에 성공하면`,
+        baseball: `🧠 숫자야구 [${diffLabel}] 추리에 성공하면`,
+        memory: `⚡ 메모리 패턴 [${diffLabel}]을 클리어하면`,
+        poker: `🃏 인디언 포커 [${diffLabel}] 실시간 대전에서 승리하면`
       };
-      const params = appendPieceParams({ g, ep, loc });
+      const params = appendPieceParams({ g, diff, ep, loc });
       let extraLine = '';
       if (g === 'poker') {
         const mc = String(Math.floor(1000 + Math.random() * 9000));
@@ -1854,7 +1998,7 @@
       }
       const q = new URLSearchParams(params).toString();
       const url = `${getPlayBaseUrl()}?${q}`;
-      const msg = `[아빠스플랜 : 오늘은 게임 미션이다!]\n질문: ${ep}\n\n${names[g]} 정답이 공개된다!${extraLine}\n아래 링크를 눌러 바로 도전해라 👇\n${url}`;
+      const msg = `[아빠스플랜 : 오늘은 게임 미션이다!]\n질문: ${ep}\n난이도: ${diffLabel}\n\n${names[g]} 정답이 공개된다!${extraLine}\n아래 링크를 눌러 바로 도전해라 👇\n${url}`;
       return { url, msg };
     }
 
@@ -1884,6 +2028,8 @@
 
     if (window.APPAS_KIDS_MODE && (activeMission || initialRoomCode || matchCodeParam)) {
       const g = (activeMission && activeMission.g) || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines');
+      const mDiff = activeDiff || '';
+      const diffLabel = mDiff && GAME_DIFFS[g] ? GAME_DIFFS[g][mDiff] : '';
       const titles = {
         mines: '💣 지뢰찾기 미션',
         colorlink: '🌈 컬러링크 미션',
@@ -1896,19 +2042,19 @@
         <div class="card" style="margin-bottom:14px; border-color:var(--border-strong); background:linear-gradient(145deg, rgba(212,175,55,0.16), #101626);">
           <div style="font-size:12px; font-weight:800; color:var(--gold-light); letter-spacing:0.08em;">◆ APPA'S PLAN · GAME MISSION ◆</div>
           <div style="font-size:18px; font-weight:900; color:#fff; margin:4px 0;">${esc((activeMission && activeMission.ep) || titles[g])}</div>
-          <div style="font-size:13px; color:var(--muted);">${titles[g]}을 클리어하면 숨겨진 비밀 정답이 공개됩니다!</div>
+          <div style="font-size:13px; color:var(--muted);">${titles[g]}${diffLabel ? ` (${diffLabel})` : ''}을 클리어하면 숨겨진 비밀 정답이 공개됩니다!</div>
         </div>
         <div class="card">
           <div id="missionMount" class="game-subpanel active"></div>
         </div>
       `;
       const mount = lounge.querySelector('#missionMount');
-      if (g === 'poker') initPoker(mount);
-      else if (g === 'colorlink') initColorLink(mount);
-      else if (g === 'stairs') initStairs(mount);
-      else if (g === 'baseball') initBaseball(mount);
-      else if (g === 'memory') initMemory(mount);
-      else initMinesweeper(mount);
+      if (g === 'poker') initPoker(mount, mDiff);
+      else if (g === 'colorlink') initColorLink(mount, mDiff);
+      else if (g === 'stairs') initStairs(mount, mDiff);
+      else if (g === 'baseball') initBaseball(mount, mDiff);
+      else if (g === 'memory') initMemory(mount, mDiff);
+      else initMinesweeper(mount, mDiff);
       return;
     }
 
