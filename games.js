@@ -46,6 +46,8 @@
   }
 
   const GAME_DIFFS = {
+    omok: { easy: '중급 AI (스마트 공수)', mid: '상급 AI (2수 앞 수읽기)', hard: '데스매치 AI (3수 앞 최강)' },
+    rushhour: { easy: '초급 (8~9수 탈출)', mid: '중급 (10~14수 탈출)', hard: '데스매치 (고난도 탈출)' },
     colorlink: { easy: '초급 (6×6 · 6색)', mid: '중급 (7×7 · 7색)', hard: '데스매치 (8×8 · 8색)' },
     stairs: { easy: '초급 (100층 돌파)', mid: '중급 (150층 돌파)', hard: '데스매치 (200층 돌파)' },
     mines: { easy: '초급 (7×7 · 8지뢰)', mid: '중급 (9×9 · 12지뢰)', hard: '데스매치 (10×10 · 18지뢰)' },
@@ -112,8 +114,8 @@
           const res = awardPieceTo(idx, delta, reason);
           const pName = (res && res.name) || (idx === 0 ? 'YB' : 'YN');
           const total = (res && typeof res.pieces === 'number') ? res.pieces : delta;
-          const actual = (res && typeof res.actualDelta === 'number') ? res.actualDelta : delta;
-          const todayCnt = (res && typeof res.todayCount === 'number') ? res.todayCount : actual;
+          const actual = (res && typeof res.actualDelta === 'number') ? res.actualDelta : ((res && typeof res.delta === 'number') ? res.delta : delta);
+          const todayCnt = (res && typeof res.todayCount === 'number') ? res.todayCount : ((res && typeof res.earnedToday === 'number') ? res.earnedToday : actual);
           const cap = (res && res.cap) || 4;
           const cid = 'c' + Date.now().toString(36) + Math.floor(Math.random() * 999);
           btns.forEach(b => { b.disabled = true; b.style.opacity = '0.45'; });
@@ -1860,7 +1862,954 @@
   }
 
   // =========================================================================
-  // GAME MISSION SHARE CARD (Dad Studio — 게임 + 난이도 선택 후 전송!)
+  // GAME 7: ⚫⚪ 데블스 오목 PRO (15×15 · 중상급 알파-베타 AI · 실시간 2인 YB vs YN)
+  // =========================================================================
+  function initOmok(root, lockedDiff = '') {
+    const N = 15;
+    const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    const LEVELS = {
+      easy: { name: '중급 AI', depth: 1, cands: 12 },
+      mid: { name: '상급 AI (2수 앞)', depth: 2, cands: 12 },
+      hard: { name: '데스매치 AI (3수 앞)', depth: 3, cands: 9 }
+    };
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'mid';
+    let mode = (matchCodeParam && (!activeMission || activeMission.g === 'omok')) ? 'online' : 'ai';
+    let board = Array.from({ length: N }, () => Array(N).fill(0));
+    let turn = 1, winner = 0, winLine = [], history = [];
+    let previewPt = null, confirmMode = true, aiThinking = false;
+    let peer = null, conn = null, myRole = null, roomCode = '', netStatus = '', phase = 'play';
+    let retryTimer = null;
+
+    function resetBoard(keepOnline = false) {
+      board = Array.from({ length: N }, () => Array(N).fill(0));
+      turn = 1; winner = 0; winLine = []; history = [];
+      previewPt = null; aiThinking = false;
+      if (!keepOnline && mode === 'ai') phase = 'play';
+    }
+
+    function cleanupPeer() {
+      clearInterval(retryTimer);
+      try { if (conn) conn.close(); } catch (e) {}
+      try { if (peer) peer.destroy(); } catch (e) {}
+      peer = null; conn = null; myRole = null; netStatus = '';
+    }
+
+    function checkWinAt(b, r, c, p) {
+      for (const [dr, dc] of DIRS) {
+        const line = [[r, c]];
+        for (let k = 1; k < 6; k++) {
+          const nr = r + dr * k, nc = c + dc * k;
+          if (nr >= 0 && nr < N && nc >= 0 && nc < N && b[nr][nc] === p) line.push([nr, nc]);
+          else break;
+        }
+        for (let k = 1; k < 6; k++) {
+          const nr = r - dr * k, nc = c - dc * k;
+          if (nr >= 0 && nr < N && nc >= 0 && nc < N && b[nr][nc] === p) line.unshift([nr, nc]);
+          else break;
+        }
+        if (line.length >= 5) return line.slice(0, 5);
+      }
+      return null;
+    }
+
+    function scoreDir(b, r, c, dr, dc, p) {
+      let cnt = 1, open1 = 0, open2 = 0, gap1 = 0, gap2 = 0;
+      let i = 1;
+      while (r + dr * i >= 0 && r + dr * i < N && c + dc * i >= 0 && c + dc * i < N && b[r + dr * i][c + dc * i] === p) { cnt++; i++; }
+      if (r + dr * i >= 0 && r + dr * i < N && c + dc * i >= 0 && c + dc * i < N && b[r + dr * i][c + dc * i] === 0) {
+        open1 = 1;
+        let j = i + 1;
+        while (r + dr * j >= 0 && r + dr * j < N && c + dc * j >= 0 && c + dc * j < N && b[r + dr * j][c + dc * j] === p) { gap1++; j++; }
+      }
+      let k = 1;
+      while (r - dr * k >= 0 && r - dr * k < N && c - dc * k >= 0 && c - dc * k < N && b[r - dr * k][c - dc * k] === p) { cnt++; k++; }
+      if (r - dr * k >= 0 && r - dr * k < N && c - dc * k >= 0 && c - dc * k < N && b[r - dr * k][c - dc * k] === 0) {
+        open2 = 1;
+        let m = k + 1;
+        while (r - dr * m >= 0 && r - dr * m < N && c - dc * m >= 0 && c - dc * m < N && b[r - dr * m][c - dc * m] === p) { gap2++; m++; }
+      }
+      const opens = open1 + open2;
+      if (cnt >= 5) return { sc: 100000000, f4: 1, o3: 0 };
+      if (cnt === 4 && opens === 2) return { sc: 2500000, f4: 2, o3: 0 };
+      if (cnt === 4 && opens === 1) return { sc: 150000, f4: 1, o3: 0 };
+      if (cnt + gap1 >= 4 && open1) return { sc: 110000, f4: 1, o3: 0 };
+      if (cnt + gap2 >= 4 && open2) return { sc: 110000, f4: 1, o3: 0 };
+      if (cnt === 3 && opens === 2) return { sc: 32000, f4: 0, o3: 1 };
+      if (cnt + gap1 === 3 && open1 && open2) return { sc: 20000, f4: 0, o3: 1 };
+      if (cnt + gap2 === 3 && open1 && open2) return { sc: 20000, f4: 0, o3: 1 };
+      if (cnt === 3 && opens === 1) return { sc: 3200, f4: 0, o3: 0 };
+      if (cnt === 2 && opens === 2) return { sc: 900, f4: 0, o3: 0 };
+      if (cnt === 2 && opens === 1) return { sc: 150, f4: 0, o3: 0 };
+      return { sc: opens * 25, f4: 0, o3: 0 };
+    }
+
+    function evalPoint(b, r, c, p) {
+      let total = 0, fours = 0, o3s = 0;
+      for (const [dr, dc] of DIRS) {
+        const res = scoreDir(b, r, c, dr, dc, p);
+        total += res.sc;
+        fours += res.f4;
+        o3s += res.o3;
+      }
+      if (fours >= 2) total += 1800000;
+      else if (fours >= 1 && o3s >= 1) total += 1200000;
+      else if (o3s >= 2) total += 480000;
+      total += (7 - Math.abs(r - 7)) * 12 + (7 - Math.abs(c - 7)) * 12;
+      return total;
+    }
+
+    function getCandidates(b, limit) {
+      let hasAny = false;
+      const cands = [];
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          if (b[r][c] !== 0) { hasAny = true; continue; }
+          let near = false;
+          for (let dr = -2; dr <= 2 && !near; dr++) {
+            for (let dc = -2; dc <= 2 && !near; dc++) {
+              const nr = r + dr, nc = c + dc;
+              if (nr >= 0 && nr < N && nc >= 0 && nc < N && b[nr][nc] !== 0) near = true;
+            }
+          }
+          if (near) {
+            const att = evalPoint(b, r, c, 2);
+            const def = evalPoint(b, r, c, 1);
+            cands.push({ r, c, att, def, score: att * 1.06 + def });
+          }
+        }
+      }
+      if (!hasAny) return [{ r: 7, c: 7, att: 100, def: 100, score: 200 }];
+      cands.sort((a, b) => b.score - a.score);
+      return cands.slice(0, limit);
+    }
+
+    function evalBoardStatic(b) {
+      let aiBest = 0, huBest = 0, aiSum = 0, huSum = 0;
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          if (b[r][c] !== 0) continue;
+          let near = false;
+          for (let dr = -1; dr <= 1 && !near; dr++) for (let dc = -1; dc <= 1 && !near; dc++) {
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < N && nc >= 0 && nc < N && b[nr][nc] !== 0) near = true;
+          }
+          if (!near) continue;
+          const a = evalPoint(b, r, c, 2);
+          const h = evalPoint(b, r, c, 1);
+          if (a > aiBest) aiBest = a;
+          if (h > huBest) huBest = h;
+          aiSum += a * 0.08;
+          huSum += h * 0.08;
+        }
+      }
+      return (aiBest * 1.05 + aiSum) - (huBest * 1.15 + huSum);
+    }
+
+    function minimax(b, depth, alpha, beta, maximizing, candLimit) {
+      const cands = getCandidates(b, candLimit);
+      if (!cands.length) return 0;
+      const p = maximizing ? 2 : 1;
+      for (const m of cands) {
+        if ((maximizing ? m.att : m.def) >= 100000000) {
+          return maximizing ? (50000000 + depth * 1000) : (-50000000 - depth * 1000);
+        }
+      }
+      if (depth === 0) return evalBoardStatic(b);
+      if (maximizing) {
+        let best = -Infinity;
+        for (const m of cands) {
+          b[m.r][m.c] = p;
+          const val = minimax(b, depth - 1, alpha, beta, false, Math.max(6, candLimit - 2));
+          b[m.r][m.c] = 0;
+          if (val > best) best = val;
+          if (best > alpha) alpha = best;
+          if (beta <= alpha) break;
+        }
+        return best;
+      } else {
+        let best = Infinity;
+        for (const m of cands) {
+          b[m.r][m.c] = p;
+          const val = minimax(b, depth - 1, alpha, beta, true, Math.max(6, candLimit - 2));
+          b[m.r][m.c] = 0;
+          if (val < best) best = val;
+          if (best < beta) beta = best;
+          if (beta <= alpha) break;
+        }
+        return best;
+      }
+    }
+
+    function chooseAIMove() {
+      const cfg = LEVELS[levelKey] || LEVELS.mid;
+      const cands = getCandidates(board, cfg.cands);
+      if (!cands.length) return null;
+      const winMove = cands.find(m => m.att >= 100000000);
+      if (winMove) return winMove;
+      const blockWin = cands.find(m => m.def >= 100000000);
+      if (blockWin) return blockWin;
+      const win4 = cands.find(m => m.att >= 1800000);
+      if (win4) return win4;
+      const block4 = cands.find(m => m.def >= 1800000);
+      if (block4) return block4;
+
+      if (cfg.depth === 1) {
+        if (cands[0].score < 25000 && cands.length >= 2 && Math.random() < 0.28) return cands[1];
+        return cands[0];
+      }
+      let bestMove = cands[0], bestVal = -Infinity;
+      for (const m of cands) {
+        board[m.r][m.c] = 2;
+        const val = minimax(board, cfg.depth - 1, -Infinity, Infinity, false, Math.max(6, cfg.cands - 2));
+        board[m.r][m.c] = 0;
+        if (val > bestVal) { bestVal = val; bestMove = m; }
+      }
+      return bestMove;
+    }
+
+    function placeStone(r, c, fromRemote = false) {
+      if (winner || board[r][c] !== 0) return;
+      if (mode === 'ai' && (turn !== 1 || aiThinking)) return;
+      if (mode === 'online' && !fromRemote) {
+        const myNum = myRole === 'A' ? 1 : 2;
+        if (turn !== myNum || !conn || !conn.open) return;
+      }
+
+      const p = turn;
+      board[r][c] = p;
+      history.push({ r, c, p });
+      previewPt = null;
+      playTone(p === 1 ? 310 : 420, 0.055, 'triangle', 0.14);
+
+      const wl = checkWinAt(board, r, c, p);
+      if (wl) {
+        winner = p; winLine = wl;
+        playTone(660, 0.1, 'sine', 0.15);
+        setTimeout(() => playTone(880, 0.2, 'sine', 0.16), 110);
+      } else if (history.length >= N * N) {
+        winner = 3;
+      } else {
+        turn = p === 1 ? 2 : 1;
+      }
+
+      if (mode === 'online' && !fromRemote && conn && conn.open) {
+        conn.send({ type: 'move', r, c });
+      }
+
+      renderShell();
+      drawBoard();
+
+      if (mode === 'ai' && !winner && turn === 2) {
+        aiThinking = true;
+        updateTurnBadge();
+        setTimeout(() => {
+          const m = chooseAIMove();
+          aiThinking = false;
+          if (m && !winner && board[m.r][m.c] === 0) {
+            board[m.r][m.c] = 2;
+            history.push({ r: m.r, c: m.c, p: 2 });
+            playTone(430, 0.06, 'triangle', 0.13);
+            const wl2 = checkWinAt(board, m.r, m.c, 2);
+            if (wl2) {
+              winner = 2; winLine = wl2;
+              playTone(210, 0.25, 'sawtooth', 0.13);
+            } else {
+              turn = 1;
+            }
+          }
+          renderShell();
+          drawBoard();
+        }, 95);
+      }
+    }
+
+    function createOnlineRoom(fixedCode) {
+      if (typeof Peer === 'undefined') { netStatus = '연결 모듈 로딩 중... 잠시 후 다시 눌러주세요.'; renderShell(); return; }
+      cleanupPeer();
+      myRole = 'A';
+      roomCode = fixedCode ? String(fixedCode) : String(Math.floor(1000 + Math.random() * 9000));
+      phase = 'lobby';
+      netStatus = `YB(흑돌) 입장 완료! 방 #${roomCode} — YN 접속 대기 중...`;
+      renderShell();
+
+      peer = new Peer('appasplan-omok-' + roomCode);
+      peer.on('open', () => {
+        netStatus = `YB(흑돌) 대기 중... (방 #${roomCode}) YN이 들어오면 바로 시작!`;
+        renderShell();
+      });
+      peer.on('connection', c => {
+        conn = c;
+        c.on('open', () => {
+          resetBoard(true); phase = 'play'; netStatus = '연결 완료! YB(흑돌) 선공!';
+          renderShell(); drawBoard();
+        });
+        c.on('data', d => {
+          if (d && d.type === 'move') placeStone(d.r, d.c, true);
+          if (d && d.type === 'restart') { resetBoard(true); phase = 'play'; renderShell(); drawBoard(); }
+        });
+        c.on('close', () => { netStatus = '상대방 연결이 끊어졌습니다.'; phase = 'lobby'; renderShell(); });
+      });
+      peer.on('error', err => { netStatus = '연결 오류: ' + (err.type || '다시 시도해 주세요'); renderShell(); });
+    }
+
+    function joinOnlineRoom(code, autoRetry = false) {
+      const clean = String(code || '').replace(/[^0-9]/g, '');
+      if (clean.length !== 4) { netStatus = '4자리 방 코드를 입력하세요.'; renderShell(); return; }
+      if (typeof Peer === 'undefined') { setTimeout(() => joinOnlineRoom(clean, autoRetry), 600); return; }
+      cleanupPeer();
+      myRole = 'B'; roomCode = clean; phase = 'lobby';
+      netStatus = `YN(백돌) 입장 완료! 방 #${roomCode}의 YB를 찾는 중...`;
+      renderShell();
+
+      peer = new Peer();
+      let connected = false;
+      const tryConn = () => {
+        if (connected || !peer || peer.destroyed) return;
+        const c = peer.connect('appasplan-omok-' + roomCode);
+        conn = c;
+        c.on('open', () => {
+          connected = true; clearInterval(retryTimer);
+          resetBoard(true); phase = 'play'; netStatus = 'YB와 연결 완료! 대국 시작!';
+          renderShell(); drawBoard();
+        });
+        c.on('data', d => {
+          if (d && d.type === 'move') placeStone(d.r, d.c, true);
+          if (d && d.type === 'restart') { resetBoard(true); phase = 'play'; renderShell(); drawBoard(); }
+        });
+        c.on('close', () => { connected = false; netStatus = 'YB와 연결이 종료되었습니다.'; phase = 'lobby'; renderShell(); });
+      };
+      peer.on('open', () => {
+        tryConn();
+        if (autoRetry) retryTimer = setInterval(() => { if (!connected) tryConn(); }, 1800);
+      });
+      peer.on('error', () => {
+        netStatus = autoRetry && !connected ? `YB가 아직 입장 전입니다... 들어오면 자동 연결! (방 #${roomCode})` : '방을 찾을 수 없습니다.';
+        renderShell();
+      });
+    }
+
+    function drawBoard() {
+      const cv = root.querySelector('#omokCanvas');
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      const W = cv.width, pad = 34;
+      const step = (W - pad * 2) / (N - 1);
+
+      const wood = ctx.createLinearGradient(0, 0, W, W);
+      wood.addColorStop(0, '#dcb26e');
+      wood.addColorStop(0.5, '#cfa059');
+      wood.addColorStop(1, '#ba8740');
+      ctx.fillStyle = wood;
+      ctx.fillRect(0, 0, W, W);
+
+      ctx.strokeStyle = 'rgba(90, 52, 12, 0.07)';
+      ctx.lineWidth = 2;
+      for (let y = 12; y < W; y += 18) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y + Math.sin(y * 0.05) * 4); ctx.stroke();
+      }
+
+      ctx.strokeStyle = '#5c3711';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(pad, pad, W - pad * 2, W - pad * 2);
+
+      ctx.strokeStyle = 'rgba(62, 36, 10, 0.72)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < N; i++) {
+        const p = pad + i * step;
+        ctx.beginPath(); ctx.moveTo(pad, p); ctx.lineTo(W - pad, p); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p, pad); ctx.lineTo(p, W - pad); ctx.stroke();
+      }
+
+      [[3,3],[3,11],[7,7],[11,3],[11,11]].forEach(([r, c]) => {
+        ctx.fillStyle = '#3d2207';
+        ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step, 5.5, 0, Math.PI * 2); ctx.fill();
+      });
+
+      const lastMove = history[history.length - 1];
+      const winSet = new Set(winLine.map(([r, c]) => `${r},${c}`));
+
+      const rad = step * 0.44;
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          const v = board[r][c];
+          if (!v) continue;
+          const x = pad + c * step, y = pad + r * step;
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 7; ctx.shadowOffsetX = 2; ctx.shadowOffsetY = 3;
+          const g = ctx.createRadialGradient(x - rad * 0.3, y - rad * 0.3, rad * 0.1, x, y, rad);
+          if (v === 1) {
+            g.addColorStop(0, '#525b6e'); g.addColorStop(0.4, '#1b1f2a'); g.addColorStop(1, '#07080d');
+          } else {
+            g.addColorStop(0, '#ffffff'); g.addColorStop(0.7, '#ece9e1'); g.addColorStop(1, '#bdb7aa');
+          }
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+
+          if (winSet.has(`${r},${c}`)) {
+            ctx.save();
+            ctx.strokeStyle = '#ff3b5c'; ctx.lineWidth = 4;
+            ctx.shadowColor = '#ff3b5c'; ctx.shadowBlur = 12;
+            ctx.beginPath(); ctx.arc(x, y, rad + 2, 0, Math.PI * 2); ctx.stroke();
+            ctx.restore();
+          } else if (lastMove && lastMove.r === r && lastMove.c === c) {
+            ctx.fillStyle = v === 1 ? '#f4dc8c' : '#d94858';
+            ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+
+      if (previewPt && !winner && board[previewPt[0]][previewPt[1]] === 0) {
+        const [pr, pc] = previewPt;
+        const x = pad + pc * step, y = pad + pr * step;
+        ctx.save();
+        ctx.fillStyle = turn === 1 ? 'rgba(15,20,30,0.55)' : 'rgba(255,255,255,0.65)';
+        ctx.beginPath(); ctx.arc(x, y, rad * 0.88, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ff3b5c'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(x, y, rad + 3, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function updateTurnBadge() {
+      const el = root.querySelector('#omokStatus');
+      if (!el) return;
+      if (winner === 3) { el.textContent = '🤝 무승부!'; return; }
+      if (winner) {
+        if (mode === 'ai') el.textContent = winner === 1 ? '🏆 승리! AI를 꺾었습니다!' : '🤖 AI 승리! 다시 도전해 보세요!';
+        else el.textContent = winner === 1 ? '🏆 YB(흑돌) 승리!' : '🏆 YN(백돌) 승리!';
+        return;
+      }
+      if (aiThinking) { el.textContent = '🤖 AI가 다음 수를 읽는 중...'; return; }
+      if (mode === 'ai') el.textContent = turn === 1 ? '⚫ 내 차례 (흑돌)' : '⚪ AI 차례 (백돌)';
+      else {
+        const myNum = myRole === 'A' ? 1 : 2;
+        el.textContent = turn === myNum ? `✨ 내 차례! (${myNum === 1 ? '⚫ 흑돌' : '⚪ 백돌'})` : `⏳ 상대 차례 (${turn === 1 ? 'YB 흑돌' : 'YN 백돌'})`;
+      }
+    }
+
+    function handleBoardTap(cv, e) {
+      if (winner || aiThinking) return;
+      if (mode === 'online') {
+        const myNum = myRole === 'A' ? 1 : 2;
+        if (turn !== myNum) return;
+      }
+      const rect = cv.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * cv.width;
+      const y = ((e.clientY - rect.top) / rect.height) * cv.height;
+      const pad = 34, step = (cv.width - pad * 2) / (N - 1);
+      const c = Math.round((x - pad) / step);
+      const r = Math.round((y - pad) / step);
+      if (r < 0 || r >= N || c < 0 || c >= N || board[r][c] !== 0) return;
+
+      if (!confirmMode) {
+        placeStone(r, c);
+        return;
+      }
+      if (previewPt && previewPt[0] === r && previewPt[1] === c) {
+        placeStone(r, c);
+      } else {
+        previewPt = [r, c];
+        playTone(620, 0.03, 'sine', 0.06);
+        drawBoard();
+        const btn = root.querySelector('#omokConfirmBtn');
+        if (btn) { btn.disabled = false; btn.textContent = `${turn === 1 ? '⚫' : '⚪'} 여기에 착수 확인`; }
+      }
+    }
+
+    function renderShell() {
+      const modeBar = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div class="pills">
+            <button class="pill ${mode === 'ai' ? 'active' : ''}" id="omModeAI">🤖 VS AI (중상급)</button>
+            <button class="pill ${mode === 'online' ? 'active' : ''}" id="omModeOnline">📡 실시간 2인 (YB vs YN)</button>
+          </div>
+          ${mode === 'ai' ? (isLocked
+            ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 ${LEVELS[levelKey].name}</span>`
+            : `<div class="pills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-om-lvl="${k}">${v.name}</button>`).join('')}</div>`
+          ) : ''}
+        </div>
+      `;
+
+      if (mode === 'online' && phase === 'lobby') {
+        if (matchCodeParam) {
+          root.innerHTML = `
+            ${modeBar}
+            <div style="background:radial-gradient(circle at top,#2a2114,#0b111e); border:2px solid var(--border-strong); border-radius:16px; padding:22px 16px; text-align:center;">
+              <div style="font-size:12px; font-weight:800; color:var(--gold-light); letter-spacing:0.1em;">OMOK ROOM #${esc(matchCodeParam)}</div>
+              <div style="font-size:19px; font-weight:900; color:#fff; margin:6px 0 8px;">⚫⚪ YB vs YN 실시간 오목 대결</div>
+              <div style="font-size:13px; color:var(--muted); margin-bottom:18px;">본인 이름을 누르면 두 사람의 폰이 자동으로 연결됩니다!</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:340px; margin:0 auto;">
+                <button class="btn btn-primary" id="omRoleYB" style="padding:18px 10px; font-size:15px;">⚫ 나는 YB (선공)</button>
+                <button class="btn" id="omRoleYN" style="padding:18px 10px; font-size:15px; border:2px solid #56ccf2; color:#9be7ff;">⚪ 나는 YN (후공)</button>
+              </div>
+              ${netStatus ? `<div style="margin-top:14px; font-size:13.5px; font-weight:700; color:#8be4ff;">${esc(netStatus)}</div>` : ''}
+            </div>
+          `;
+          root.querySelector('#omModeAI').onclick = () => { cleanupPeer(); mode = 'ai'; resetBoard(); renderShell(); drawBoard(); };
+          root.querySelector('#omModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; renderShell(); };
+          root.querySelector('#omRoleYB').onclick = () => createOnlineRoom(matchCodeParam);
+          root.querySelector('#omRoleYN').onclick = () => joinOnlineRoom(matchCodeParam, true);
+          return;
+        }
+
+        if (!window.APPAS_KIDS_MODE) {
+          roomCode = roomCode || String(Math.floor(1000 + Math.random() * 9000));
+          root.innerHTML = `
+            ${modeBar}
+            <div style="background:radial-gradient(circle at top,#2a2114,#0b111e); border:1.5px solid var(--border-strong); border-radius:16px; padding:20px; text-align:center;">
+              <div style="font-size:16px; font-weight:900; color:var(--gold-light); margin-bottom:6px;">⚫⚪ YB vs YN 오목 대전방 개설 (아빠 미참여)</div>
+              <div style="font-size:13px; color:var(--muted); margin-bottom:14px;">링크를 왓츠앱에 보내면 <strong>YB(흑)와 YN(백)이 각자 폰에서 실시간으로 오목 대결</strong>을 펼칩니다!</div>
+              <div style="font-size:28px; font-weight:900; letter-spacing:0.18em; color:#f4dc8c; margin-bottom:12px;">ROOM #${roomCode}</div>
+              <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                <button class="btn btn-whatsapp" id="omDadShare" style="flex:1; min-width:220px;">왓츠앱으로 YB·YN 오목 방 링크 공유</button>
+                <button class="btn" id="omDadNew">새 방 번호</button>
+              </div>
+            </div>
+          `;
+          root.querySelector('#omModeAI').onclick = () => { cleanupPeer(); mode = 'ai'; resetBoard(); renderShell(); drawBoard(); };
+          root.querySelector('#omModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; renderShell(); };
+          root.querySelector('#omDadNew').onclick = () => { roomCode = String(Math.floor(1000 + Math.random() * 9000)); renderShell(); };
+          root.querySelector('#omDadShare').onclick = () => {
+            const params = appendPieceParams({ g: 'omok', match: roomCode });
+            const url = `${getPlayBaseUrl()}?${new URLSearchParams(params).toString()}`;
+            const msg = `[아빠스플랜 : YB vs YN 실시간 오목 대결!]\n방 번호: #${roomCode}\nYB(흑돌), YN(백돌) 둘 다 아래 링크를 눌러 대결해라! 👇\n${url}`;
+            window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+          };
+          return;
+        }
+
+        root.innerHTML = `
+          ${modeBar}
+          <div style="background:radial-gradient(circle at top,#2a2114,#0b111e); border:1.5px solid var(--border-strong); border-radius:16px; padding:20px; text-align:center;">
+            <div style="font-size:16px; font-weight:900; color:var(--gold-light); margin-bottom:8px;">⚫⚪ 실시간 2인 오목</div>
+            <div style="display:flex; gap:10px; justify-content:center; margin-bottom:14px;">
+              <button class="btn btn-primary" id="omCreate">방 만들기 (YB 흑돌)</button>
+            </div>
+            <div style="display:flex; gap:8px; max-width:260px; margin:0 auto;">
+              <input type="text" id="omJoinCode" maxlength="4" placeholder="4자리 방 코드" style="text-align:center; font-weight:800; letter-spacing:0.15em;" />
+              <button class="btn" id="omJoin" style="white-space:nowrap;">입장 (YN)</button>
+            </div>
+            ${netStatus ? `<div style="margin-top:12px; font-size:13px; color:#8be4ff;">${esc(netStatus)}</div>` : ''}
+          </div>
+        `;
+        root.querySelector('#omModeAI').onclick = () => { cleanupPeer(); mode = 'ai'; resetBoard(); renderShell(); drawBoard(); };
+        root.querySelector('#omModeOnline').onclick = () => { mode = 'online'; phase = 'lobby'; renderShell(); };
+        root.querySelector('#omCreate').onclick = () => createOnlineRoom();
+        root.querySelector('#omJoin').onclick = () => joinOnlineRoom(root.querySelector('#omJoinCode').value, true);
+        return;
+      }
+
+      let resultBanner = '';
+      if (winner) {
+        const playerWon = (mode === 'ai' && winner === 1) || (mode === 'online' && (winner === 1 || winner === 2));
+        const winTitle = mode === 'ai'
+          ? (winner === 1 ? `🏆 ${LEVELS[levelKey].name} 격파! 오목 승리!` : '🤖 AI가 5목을 완성했습니다!')
+          : (winner === 1 ? '🏆 YB(흑돌) 오목 승리!' : '🏆 YN(백돌) 오목 승리!');
+        resultBanner = `
+          <div style="text-align:center; padding:14px; background:${playerWon ? 'var(--gold-dim)' : 'rgba(217,72,88,0.16)'}; border:1px solid ${playerWon ? 'var(--border-strong)' : 'rgba(217,72,88,0.45)'}; border-radius:12px; margin-top:12px;">
+            <div style="font-size:17px; font-weight:900; color:${playerWon ? 'var(--gold-light)' : '#ff9ca7'};">${winTitle} (${history.length}수)</div>
+            ${playerWon ? buildAwardBar(mode === 'ai' ? `오목 ${LEVELS[levelKey].name} 승리` : '오목 실시간 대전 승리') : ''}
+            <button class="btn btn-primary btn-sm" id="omRestart" style="margin-top:10px;">새 대국 시작</button>
+          </div>
+        `;
+      }
+
+      root.innerHTML = `
+        ${modeBar}
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div id="omokStatus" style="font-size:14px; font-weight:800; color:var(--gold-light);"></div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button class="pill ${confirmMode ? 'active' : ''}" id="omToggleConfirm" style="font-size:11.5px; padding:4px 10px;">🎯 오터치 방지 ${confirmMode ? 'ON' : 'OFF'}</button>
+            <span style="font-size:12px; color:var(--muted);">${history.length}수</span>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; align-items:center;">
+          <canvas id="omokCanvas" width="720" height="720" style="width:100%; max-width:366px; height:auto; border-radius:12px; border:2px solid var(--border-strong); touch-action:manipulation; cursor:pointer; box-shadow:0 12px 28px rgba(0,0,0,0.55);"></canvas>
+          <div style="display:flex; gap:8px; width:100%; max-width:366px; margin-top:10px; flex-wrap:wrap;">
+            ${confirmMode && !winner ? `<button class="btn btn-primary" id="omokConfirmBtn" style="flex:2;" ${previewPt ? '' : 'disabled'}>${previewPt ? `${turn === 1 ? '⚫' : '⚪'} 여기에 착수 확인` : '칸을 먼저 터치하세요'}</button>` : ''}
+            ${mode === 'ai' ? `<button class="btn btn-sm" id="omUndo" ${history.length < 2 || winner || aiThinking ? 'disabled' : ''}>↩ 무르기</button>` : ''}
+            <button class="btn btn-sm" id="omNewGame">새 판</button>
+          </div>
+          <div style="width:100%; max-width:366px;">${resultBanner}</div>
+        </div>
+      `;
+
+      updateTurnBadge();
+      const cv = root.querySelector('#omokCanvas');
+      cv.addEventListener('pointerdown', e => { e.preventDefault(); handleBoardTap(cv, e); });
+      root.querySelector('#omModeAI').onclick = () => { cleanupPeer(); mode = 'ai'; resetBoard(); renderShell(); drawBoard(); };
+      root.querySelector('#omModeOnline').onclick = () => { cleanupPeer(); mode = 'online'; phase = 'lobby'; renderShell(); };
+      root.querySelectorAll('[data-om-lvl]').forEach(b => b.onclick = () => { levelKey = b.dataset.omLvl; resetBoard(); renderShell(); drawBoard(); });
+      root.querySelector('#omToggleConfirm').onclick = () => { confirmMode = !confirmMode; previewPt = null; renderShell(); drawBoard(); };
+      if (root.querySelector('#omokConfirmBtn')) {
+        root.querySelector('#omokConfirmBtn').onclick = () => { if (previewPt) placeStone(previewPt[0], previewPt[1]); };
+      }
+      if (root.querySelector('#omUndo')) {
+        root.querySelector('#omUndo').onclick = () => {
+          if (history.length < 2 || aiThinking || winner) return;
+          for (let k = 0; k < 2; k++) { const m = history.pop(); if (m) board[m.r][m.c] = 0; }
+          turn = 1; previewPt = null; renderShell(); drawBoard();
+        };
+      }
+      const doRestart = () => {
+        resetBoard(true);
+        if (mode === 'online' && conn && conn.open) conn.send({ type: 'restart' });
+        renderShell(); drawBoard();
+      };
+      root.querySelector('#omNewGame').onclick = doRestart;
+      if (root.querySelector('#omRestart')) root.querySelector('#omRestart').onclick = doRestart;
+      bindAwardButtons(root);
+    }
+
+    if (mode === 'online') phase = 'lobby';
+    renderShell();
+    if (phase === 'play') drawBoard();
+  }
+
+  // =========================================================================
+  // GAME 8: 🚗 데블스 러시 아워 탈출 (6×6 슬라이딩 퍼즐 · 직접 터치 드래그)
+  // =========================================================================
+  function initRushHour(root, lockedDiff = '') {
+    const LEVELS = {
+      easy: '초급 (8~9수)',
+      mid: '중급 (10~14수)',
+      hard: '데스매치 (고난도)'
+    };
+    const CAR_COLORS = ['#38bdf8', '#45d9a5', '#c084fc', '#f4d25c', '#fb923c', '#2dd4bf', '#818cf8', '#f472b6', '#a3e635', '#60a5fa', '#34d399', '#fbbf24'];
+    const PUZZLES = {
+      easy: [
+        {
+          par: 8, cars: [
+            { id: 'X', r: 2, c: 1, len: 2, dir: 'h', hero: true },
+            { id: 'A', r: 0, c: 0, len: 2, dir: 'h' }, { id: 'B', r: 0, c: 3, len: 3, dir: 'v' },
+            { id: 'H', r: 0, c: 4, len: 2, dir: 'h' }, { id: 'C', r: 1, c: 0, len: 3, dir: 'v' },
+            { id: 'D', r: 2, c: 5, len: 2, dir: 'v' }, { id: 'E', r: 3, c: 1, len: 3, dir: 'h' },
+            { id: 'F', r: 4, c: 2, len: 2, dir: 'v' }, { id: 'G', r: 5, c: 3, len: 2, dir: 'h' }
+          ]
+        },
+        {
+          par: 9, cars: [
+            { id: 'X', r: 2, c: 0, len: 2, dir: 'h', hero: true },
+            { id: 'A', r: 0, c: 0, len: 2, dir: 'v' }, { id: 'B', r: 0, c: 1, len: 2, dir: 'h' },
+            { id: 'C', r: 0, c: 5, len: 3, dir: 'v' }, { id: 'D', r: 1, c: 2, len: 3, dir: 'v' },
+            { id: 'F', r: 1, c: 3, len: 2, dir: 'h' }, { id: 'J', r: 2, c: 4, len: 2, dir: 'v' },
+            { id: 'G', r: 4, c: 1, len: 2, dir: 'v' }, { id: 'H', r: 4, c: 2, len: 2, dir: 'h' },
+            { id: 'I', r: 5, c: 2, len: 2, dir: 'h' }
+          ]
+        }
+      ],
+      mid: [
+        {
+          par: 14, cars: [
+            { id: 'X', r: 2, c: 1, len: 2, dir: 'h', hero: true },
+            { id: 'A', r: 0, c: 0, len: 2, dir: 'h' }, { id: 'B', r: 0, c: 3, len: 3, dir: 'v' },
+            { id: 'C', r: 0, c: 4, len: 2, dir: 'h' }, { id: 'D', r: 1, c: 0, len: 2, dir: 'v' },
+            { id: 'E', r: 2, c: 5, len: 2, dir: 'v' }, { id: 'F', r: 3, c: 0, len: 2, dir: 'h' },
+            { id: 'G', r: 3, c: 3, len: 2, dir: 'h' }, { id: 'H', r: 4, c: 0, len: 2, dir: 'v' },
+            { id: 'I', r: 4, c: 1, len: 3, dir: 'h' }, { id: 'K', r: 5, c: 1, len: 3, dir: 'h' },
+            { id: 'J', r: 4, c: 4, len: 2, dir: 'v' }
+          ]
+        },
+        {
+          par: 9, cars: [
+            { id: 'X', r: 2, c: 0, len: 2, dir: 'h', hero: true },
+            { id: 'A', r: 0, c: 0, len: 2, dir: 'v' }, { id: 'B', r: 0, c: 2, len: 3, dir: 'h' },
+            { id: 'K', r: 1, c: 1, len: 2, dir: 'h' }, { id: 'C', r: 1, c: 3, len: 2, dir: 'v' },
+            { id: 'D', r: 1, c: 5, len: 3, dir: 'v' }, { id: 'E', r: 3, c: 0, len: 2, dir: 'h' },
+            { id: 'F', r: 4, c: 2, len: 2, dir: 'v' }, { id: 'G', r: 4, c: 3, len: 3, dir: 'h' },
+            { id: 'H', r: 5, c: 3, len: 3, dir: 'h' }
+          ]
+        }
+      ],
+      hard: [
+        {
+          par: 14, cars: [
+            { id: 'X', r: 2, c: 0, len: 2, dir: 'h', hero: true },
+            { id: 'A', r: 0, c: 1, len: 2, dir: 'h' }, { id: 'C', r: 0, c: 3, len: 2, dir: 'h' },
+            { id: 'D', r: 0, c: 5, len: 3, dir: 'v' }, { id: 'H', r: 1, c: 2, len: 2, dir: 'v' },
+            { id: 'F', r: 2, c: 3, len: 2, dir: 'v' }, { id: 'G', r: 3, c: 0, len: 2, dir: 'h' },
+            { id: 'I', r: 3, c: 4, len: 2, dir: 'h' }, { id: 'J', r: 4, c: 0, len: 2, dir: 'v' },
+            { id: 'K', r: 4, c: 4, len: 2, dir: 'h' }, { id: 'L', r: 5, c: 1, len: 3, dir: 'h' },
+            { id: 'M', r: 5, c: 4, len: 2, dir: 'h' }
+          ]
+        },
+        {
+          par: 12, cars: [
+            { id: 'X', r: 2, c: 0, len: 2, dir: 'h', hero: true },
+            { id: 'B', r: 0, c: 2, len: 2, dir: 'h' }, { id: 'Q', r: 0, c: 4, len: 3, dir: 'v' },
+            { id: 'P', r: 1, c: 2, len: 2, dir: 'v' }, { id: 'R', r: 1, c: 5, len: 3, dir: 'v' },
+            { id: 'D', r: 3, c: 0, len: 2, dir: 'v' }, { id: 'E', r: 3, c: 1, len: 3, dir: 'h' },
+            { id: 'F', r: 4, c: 1, len: 2, dir: 'v' }, { id: 'G', r: 4, c: 2, len: 3, dir: 'h' },
+            { id: 'H', r: 5, c: 2, len: 3, dir: 'h' }
+          ]
+        }
+      ]
+    };
+
+    const isLocked = Boolean(normDiff(lockedDiff));
+    let levelKey = normDiff(lockedDiff) || 'easy';
+    let stageIdx = 0, cars = [], par = 8, moves = 0, undoStack = [], won = false;
+    let drag = null, exitOffset = 0, exitRaf = null;
+
+    function loadStage(key, next = false) {
+      cancelAnimationFrame(exitRaf); exitOffset = 0;
+      if (key) { levelKey = key; stageIdx = 0; }
+      const list = PUZZLES[levelKey];
+      if (next) stageIdx = (stageIdx + 1) % list.length;
+      const src = list[stageIdx];
+      par = src.par;
+      cars = src.cars.map((car, i) => ({ ...car, color: car.hero ? '#e63946' : CAR_COLORS[i % CAR_COLORS.length] }));
+      moves = 0; undoStack = []; won = false; drag = null;
+      renderShell(); drawBoard();
+    }
+
+    function buildGrid(skipIdx = -1) {
+      const g = Array.from({ length: 6 }, () => Array(6).fill(-1));
+      cars.forEach((car, idx) => {
+        if (idx === skipIdx) return;
+        for (let k = 0; k < car.len; k++) {
+          const r = car.dir === 'v' ? car.r + k : car.r;
+          const c = car.dir === 'h' ? car.c + k : car.c;
+          if (r >= 0 && r < 6 && c >= 0 && c < 6) g[r][c] = idx;
+        }
+      });
+      return g;
+    }
+
+    function getBounds(carIdx) {
+      const car = cars[carIdx];
+      const g = buildGrid(carIdx);
+      let minP = car.dir === 'h' ? car.c : car.r;
+      let maxP = minP;
+      if (car.dir === 'h') {
+        while (minP > 0 && g[car.r][minP - 1] === -1) minP--;
+        while (maxP + car.len < 6 && g[car.r][maxP + car.len] === -1) maxP++;
+      } else {
+        while (minP > 0 && g[minP - 1][car.c] === -1) minP--;
+        while (maxP + car.len < 6 && g[maxP + car.len][car.c] === -1) maxP++;
+      }
+      return { minP, maxP };
+    }
+
+    function drawCar(ctx, x, y, w, h, car) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
+      const grad = ctx.createLinearGradient(x, y, car.dir === 'h' ? x : x + w, car.dir === 'h' ? y + h : y);
+      grad.addColorStop(0, car.color);
+      grad.addColorStop(1, car.hero ? '#9e1925' : '#1e293b');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = car.hero ? '#ffd166' : 'rgba(255,255,255,0.38)';
+      ctx.lineWidth = car.hero ? 2.8 : 1.8;
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.stroke();
+
+      if (car.hero) {
+        ctx.fillStyle = 'rgba(255, 224, 130, 0.78)';
+        ctx.fillRect(x + 12, y + h * 0.38, w - 24, 4);
+        ctx.fillRect(x + 12, y + h * 0.56, w - 24, 4);
+      }
+
+      ctx.fillStyle = 'rgba(10, 18, 34, 0.72)';
+      if (car.dir === 'h') {
+        ctx.beginPath(); ctx.roundRect(x + w - 34, y + 10, 20, h - 20, 6); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(x + 14, y + 12, 14, h - 24, 5); ctx.fill();
+        ctx.fillStyle = '#fff5cc';
+        ctx.fillRect(x + w - 5, y + 12, 4, 10);
+        ctx.fillRect(x + w - 5, y + h - 22, 4, 10);
+        ctx.fillStyle = '#ff4d6d';
+        ctx.fillRect(x + 1, y + 12, 4, 10);
+        ctx.fillRect(x + 1, y + h - 22, 4, 10);
+      } else {
+        ctx.beginPath(); ctx.roundRect(x + 10, y + 14, w - 20, 20, 6); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(x + 12, y + h - 28, w - 24, 14, 5); ctx.fill();
+        ctx.fillStyle = '#fff5cc';
+        ctx.fillRect(x + 12, y + 1, 10, 4);
+        ctx.fillRect(x + w - 22, y + 1, 10, 4);
+      }
+    }
+
+    function drawBoard() {
+      const cv = root.querySelector('#rhCanvas');
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      const W = cv.width, pad = 26, cell = (W - pad * 2) / 6;
+
+      ctx.clearRect(0, 0, W, W);
+      ctx.fillStyle = '#070b15'; ctx.fillRect(0, 0, W, W);
+
+      ctx.fillStyle = '#11182c';
+      ctx.beginPath(); ctx.roundRect(pad - 6, pad - 6, cell * 6 + 12, cell * 6 + 12, 14); ctx.fill();
+      ctx.strokeStyle = 'rgba(212,175,55,0.45)'; ctx.lineWidth = 2.5; ctx.stroke();
+
+      for (let r = 0; r < 6; r++) {
+        for (let c = 0; c < 6; c++) {
+          const x = pad + c * cell, y = pad + r * cell;
+          ctx.fillStyle = r === 2 ? 'rgba(230, 57, 70, 0.08)' : '#0d1324';
+          ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.roundRect(x + 2, y + 2, cell - 4, cell - 4, 6); ctx.fill(); ctx.stroke();
+        }
+      }
+
+      const exitY = pad + 2 * cell;
+      ctx.fillStyle = '#070b15';
+      ctx.fillRect(pad + 6 * cell - 2, exitY + 4, 28, cell - 8);
+      ctx.fillStyle = '#ff5268';
+      ctx.font = '900 17px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.save();
+      ctx.translate(W - 12, exitY + cell / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText('EXIT ▲', 0, 0);
+      ctx.restore();
+
+      cars.forEach((car, idx) => {
+        let r = car.r, c = car.c;
+        if (drag && drag.idx === idx) {
+          if (car.dir === 'h') c = drag.curPos;
+          else r = drag.curPos;
+        }
+        if (car.hero && won) c += exitOffset;
+        const x = pad + c * cell + 5;
+        const y = pad + r * cell + 5;
+        const w = (car.dir === 'h' ? car.len * cell : cell) - 10;
+        const h = (car.dir === 'v' ? car.len * cell : cell) - 10;
+        drawCar(ctx, x, y, w, h, car);
+      });
+    }
+
+    function triggerWin() {
+      won = true;
+      playTone(659, 0.08, 'sine', 0.14);
+      setTimeout(() => playTone(880, 0.09, 'sine', 0.14), 90);
+      setTimeout(() => playTone(1046, 0.2, 'sine', 0.16), 190);
+      const anim = () => {
+        exitOffset += 0.14;
+        drawBoard();
+        if (exitOffset < 2.6) exitRaf = requestAnimationFrame(anim);
+        else renderWinBox();
+      };
+      exitRaf = requestAnimationFrame(anim);
+    }
+
+    function renderWinBox() {
+      const box = root.querySelector('#rhWinBox');
+      if (!box) return;
+      box.innerHTML = `
+        <div style="text-align:center; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px; margin-top:12px;">
+          <div style="font-size:17px; font-weight:900; color:var(--gold-light);">🚗 러시 아워 탈출 성공! (${moves}수 · 최소 ${par}수)</div>
+          ${buildAwardBar(`러시 아워 ${LEVELS[levelKey]} 탈출`)}
+          <button class="btn btn-primary btn-sm" id="rhNextWin" style="margin-top:10px;">다음 스테이지 도전</button>
+        </div>
+      `;
+      box.querySelector('#rhNextWin').onclick = () => loadStage(levelKey, true);
+      bindAwardButtons(box);
+    }
+
+    function updateStat() {
+      const el = root.querySelector('#rhStat');
+      if (el) el.textContent = `이동 ${moves}수 · 목표 ${par}수`;
+      const undoBtn = root.querySelector('#rhUndo');
+      if (undoBtn) undoBtn.disabled = undoStack.length === 0 || won;
+    }
+
+    function getBoardCoords(cv, e) {
+      const rect = cv.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * cv.width;
+      const y = ((e.clientY - rect.top) / rect.height) * cv.height;
+      const pad = 26, cell = (cv.width - pad * 2) / 6;
+      return { gx: (x - pad) / cell, gy: (y - pad) / cell, cell };
+    }
+
+    function renderShell() {
+      const lvlUi = isLocked
+        ? `<span style="font-size:12px; font-weight:800; color:#f4dc8c; padding:4px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4);">🔒 미션 난이도: ${LEVELS[levelKey]}</span>`
+        : `<div class="pills">${Object.entries(LEVELS).map(([k, v]) => `<button class="pill ${k === levelKey ? 'active' : ''}" data-rh-lvl="${k}">${v}</button>`).join('')}</div>`;
+
+      root.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          ${lvlUi}
+          <div id="rhStat" style="font-size:13px; font-weight:800; color:var(--gold-light);">이동 ${moves}수 · 목표 ${par}수</div>
+        </div>
+        <div style="font-size:12.5px; color:var(--muted); margin-bottom:10px; text-align:center;">
+          막고 있는 차들을 손가락으로 밀어 <strong style="color:#ff6b7a;">빨간 스포츠카</strong>를 오른쪽 <strong>EXIT</strong>로 탈출시키세요!
+        </div>
+        <div style="display:flex; flex-direction:column; align-items:center;">
+          <canvas id="rhCanvas" width="560" height="560" style="width:100%; max-width:356px; height:auto; border-radius:14px; border:1.5px solid var(--border-strong); touch-action:none; cursor:grab; box-shadow:0 12px 28px rgba(0,0,0,0.55);"></canvas>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button class="btn btn-sm" id="rhUndo" disabled>↩ 되돌리기</button>
+            <button class="btn btn-sm" id="rhReset">🔄 처음부터</button>
+            <button class="btn btn-primary btn-sm" id="rhNext">새 스테이지</button>
+          </div>
+          <div id="rhWinBox" style="width:100%; max-width:360px;"></div>
+        </div>
+      `;
+
+      const cv = root.querySelector('#rhCanvas');
+      cv.addEventListener('pointerdown', e => {
+        if (won) return;
+        e.preventDefault();
+        const { gx, gy } = getBoardCoords(cv, e);
+        const r = Math.floor(gy), c = Math.floor(gx);
+        if (r < 0 || r >= 6 || c < 0 || c >= 6) return;
+        const g = buildGrid();
+        const idx = g[r][c];
+        if (idx < 0) return;
+        const car = cars[idx];
+        const { minP, maxP } = getBounds(idx);
+        const origPos = car.dir === 'h' ? car.c : car.r;
+        drag = { idx, startPtr: car.dir === 'h' ? gx : gy, origPos, curPos: origPos, minP, maxP };
+        cv.setPointerCapture(e.pointerId);
+      });
+      cv.addEventListener('pointermove', e => {
+        if (!drag || won) return;
+        e.preventDefault();
+        const car = cars[drag.idx];
+        const { gx, gy } = getBoardCoords(cv, e);
+        const ptr = car.dir === 'h' ? gx : gy;
+        const next = Math.max(drag.minP, Math.min(drag.maxP, drag.origPos + (ptr - drag.startPtr)));
+        drag.curPos = next;
+        drawBoard();
+      });
+      const finishDrag = () => {
+        if (!drag) return;
+        const car = cars[drag.idx];
+        const snapped = Math.round(drag.curPos);
+        if (snapped !== drag.origPos) {
+          undoStack.push({ idx: drag.idx, pos: drag.origPos });
+          if (car.dir === 'h') car.c = snapped; else car.r = snapped;
+          moves++;
+          playTone(360 + snapped * 28, 0.05, 'triangle', 0.1);
+          updateStat();
+        }
+        drag = null;
+        drawBoard();
+        if (car.hero && car.c === 4 && !won) triggerWin();
+      };
+      cv.addEventListener('pointerup', finishDrag);
+      cv.addEventListener('pointercancel', finishDrag);
+
+      root.querySelectorAll('[data-rh-lvl]').forEach(b => b.onclick = () => loadStage(b.dataset.rhLvl, false));
+      root.querySelector('#rhUndo').onclick = () => {
+        if (!undoStack.length || won) return;
+        const last = undoStack.pop();
+        const car = cars[last.idx];
+        if (car.dir === 'h') car.c = last.pos; else car.r = last.pos;
+        moves = Math.max(0, moves - 1);
+        updateStat(); drawBoard();
+      };
+      root.querySelector('#rhReset').onclick = () => loadStage(levelKey, false);
+      root.querySelector('#rhNext').onclick = () => loadStage(levelKey, true);
+      updateStat();
+    }
+
+    loadStage(levelKey, false);
+  }
+
+  // =========================================================================
+  // GAME MISSION SHARE CARD (Dad Studio — 8종 게임 + 난이도 선택 후 전송!)
   // =========================================================================
   function buildMissionShareCard() {
     return `
@@ -1879,6 +2828,8 @@
           <div>
             <label>미션 게임</label>
             <select id="gmGame">
+              <option value="omok">⚫⚪ 데블스 오목 PRO (VS AI / 2인)</option>
+              <option value="rushhour">🚗 러시 아워 탈출 (슬라이딩 퍼즐)</option>
               <option value="colorlink">🌈 컬러링크 (100% 연결)</option>
               <option value="stairs">🏃‍♂️ 무한의 계단 (층수 돌파)</option>
               <option value="mines">💣 지뢰찾기 클리어</option>
@@ -1939,7 +2890,9 @@
     function parseGamePaste(raw) {
       const txt = (raw || '').trim();
       if (!txt) { if (typeof showToast === 'function') showToast('붙여넣은 텍스트가 없습니다.'); return; }
-      if (/컬러\s*링크|color\s*link/i.test(txt)) selGame.value = 'colorlink';
+      if (/오목|omok/i.test(txt)) selGame.value = 'omok';
+      else if (/러시\s*아워|러시아워|탈출|rush\s*hour/i.test(txt)) selGame.value = 'rushhour';
+      else if (/컬러\s*링크|color\s*link/i.test(txt)) selGame.value = 'colorlink';
       else if (/계단|stairs/i.test(txt)) selGame.value = 'stairs';
       else if (/야구|baseball/i.test(txt)) selGame.value = 'baseball';
       else if (/메모리|패턴|기억|memory/i.test(txt)) selGame.value = 'memory';
@@ -1947,8 +2900,8 @@
       else if (/지뢰|mines/i.test(txt)) selGame.value = 'mines';
       syncDiffOptions();
 
-      if (/데스매치|상급|어려움|hard|8\s*[x×]\s*8|200\s*층|4\s*자리/i.test(txt)) selDiff.value = 'hard';
-      else if (/중급|보통|mid|7\s*[x×]\s*7|150\s*층/i.test(txt)) selDiff.value = 'mid';
+      if (/데스매치|최강|어려움|hard|8\s*[x×]\s*8|200\s*층|4\s*자리|3수/i.test(txt)) selDiff.value = 'hard';
+      else if (/상급|중급|보통|mid|7\s*[x×]\s*7|150\s*층|2수/i.test(txt)) selDiff.value = 'mid';
       else if (/초급|쉬움|easy|6\s*[x×]\s*6|100\s*층/i.test(txt)) selDiff.value = 'easy';
 
       const qMatch = txt.match(/(?:질문|제목|에피소드|미션)\s*[:：]\s*(.+)/);
@@ -1982,6 +2935,8 @@
       const ep = inpEp.value.trim() || '오늘의 비밀 미션';
       const loc = inpLoc.value.trim() || '글로리아 정문 앞';
       const names = {
+        omok: `⚫⚪ 데블스 오목 [${diffLabel}]에서 승리하면`,
+        rushhour: `🚗 러시 아워 탈출 [${diffLabel}]을 클리어하면`,
         mines: `💣 지뢰찾기 [${diffLabel}]를 클리어하면`,
         colorlink: `🌈 컬러링크 [${diffLabel}]를 100% 연결해 클리어하면`,
         stairs: `🏃‍♂️ 무한의 계단 [${diffLabel}]에 성공하면`,
@@ -2020,17 +2975,19 @@
   }
 
   // =========================================================================
-  // MOUNT GAME LOUNGE (6 Games!)
+  // MOUNT GAME LOUNGE (8 Games!)
   // =========================================================================
   window.initAppasGames = function () {
     const lounge = document.getElementById('gamesLounge');
     if (!lounge) return;
 
     if (window.APPAS_KIDS_MODE && (activeMission || initialRoomCode || matchCodeParam)) {
-      const g = (activeMission && activeMission.g) || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines');
+      const g = (activeMission && activeMission.g) || urlParams.get('g') || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines');
       const mDiff = activeDiff || '';
       const diffLabel = mDiff && GAME_DIFFS[g] ? GAME_DIFFS[g][mDiff] : '';
       const titles = {
+        omok: '⚫⚪ 데블스 오목 PRO',
+        rushhour: '🚗 러시 아워 탈출 미션',
         mines: '💣 지뢰찾기 미션',
         colorlink: '🌈 컬러링크 미션',
         stairs: '🏃‍♂️ 무한의 계단 미션',
@@ -2049,7 +3006,9 @@
         </div>
       `;
       const mount = lounge.querySelector('#missionMount');
-      if (g === 'poker') initPoker(mount, mDiff);
+      if (g === 'omok') initOmok(mount, mDiff);
+      else if (g === 'rushhour') initRushHour(mount, mDiff);
+      else if (g === 'poker') initPoker(mount, mDiff);
       else if (g === 'colorlink') initColorLink(mount, mDiff);
       else if (g === 'stairs') initStairs(mount, mDiff);
       else if (g === 'baseball') initBaseball(mount, mDiff);
@@ -2063,9 +3022,11 @@
       ${shareCard}
       <div class="card">
         <div class="section-title">
-          <span>🎮 아빠스플랜 미니게임 라운지 (6종)</span>
+          <span>🎮 아빠스플랜 미니게임 라운지 (8종)</span>
           <div class="pills" id="gameSwitchPills">
-            <button class="pill active" data-game="colorlink">🌈 컬러링크</button>
+            <button class="pill active" data-game="omok">⚫⚪ 오목 PRO</button>
+            <button class="pill" data-game="rushhour">🚗 러시 아워</button>
+            <button class="pill" data-game="colorlink">🌈 컬러링크</button>
             <button class="pill" data-game="stairs">🏃‍♂️ 무한의 계단</button>
             <button class="pill" data-game="baseball">🧠 숫자야구</button>
             <button class="pill" data-game="memory">⚡ 메모리 패턴</button>
@@ -2073,7 +3034,9 @@
             <button class="pill" data-game="poker">🃏 인디언 포커</button>
           </div>
         </div>
-        <div id="game-colorlink" class="game-subpanel active"></div>
+        <div id="game-omok" class="game-subpanel active"></div>
+        <div id="game-rushhour" class="game-subpanel" style="display:none;"></div>
+        <div id="game-colorlink" class="game-subpanel" style="display:none;"></div>
         <div id="game-stairs" class="game-subpanel" style="display:none;"></div>
         <div id="game-baseball" class="game-subpanel" style="display:none;"></div>
         <div id="game-memory" class="game-subpanel" style="display:none;"></div>
@@ -2083,6 +3046,8 @@
     `;
 
     if (!window.APPAS_KIDS_MODE) bindMissionShareCard(lounge);
+    initOmok(lounge.querySelector('#game-omok'));
+    initRushHour(lounge.querySelector('#game-rushhour'));
     initColorLink(lounge.querySelector('#game-colorlink'));
     initStairs(lounge.querySelector('#game-stairs'));
     initBaseball(lounge.querySelector('#game-baseball'));

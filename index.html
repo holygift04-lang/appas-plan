@@ -948,7 +948,7 @@ document.querySelectorAll('#themePills .pill').forEach(pill => {
 function parseAndFillFromText(raw) {
   const text = (raw || '').trim();
   if (!text) { showToast('붙여넣은 문제 텍스트가 없습니다.'); return; }
-  if (/게임\s*미션|게임을\s*클리어|지뢰찾기|컬러\s*링크|color\s*link|무한의\s*계단|인디언\s*포커|숫자야구|메모리/.test(text) && !/STEP\s*1/i.test(text)) {
+  if (/게임\s*미션|게임을\s*클리어|지뢰찾기|컬러\s*링크|color\s*link|무한의\s*계단|인디언\s*포커|숫자야구|메모리|오목|omok|러시\s*아워|러시아워|rush\s*hour/.test(text) && !/STEP\s*1/i.test(text)) {
     const tabBtn = document.querySelector('[data-tab="games"]');
     if (tabBtn) tabBtn.click();
     if (typeof window.appasAutoFillGameMission === 'function') {
