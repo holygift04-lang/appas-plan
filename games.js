@@ -1407,6 +1407,347 @@
   }
 
   // =========================================================================
+  // GAME 6: 🌈 데블스 컬러링크 (Color Link — 네온 파이프 100% 연결 퍼즐)
+  // =========================================================================
+  function initColorLink(root) {
+    const PALETTE = ['#ff5268', '#38bdf8', '#45d9a5', '#f4d25c', '#c084fc', '#fb923c', '#f472b6'];
+    const PUZZLES = {
+      easy: [
+        { size: 5, pairs: [[[0,0],[3,2]], [[0,4],[3,3]], [[1,1],[4,0]], [[1,4],[4,3]], [[2,1],[4,2]]] },
+        { size: 5, pairs: [[[0,0],[2,2]], [[1,2],[1,4]], [[1,0],[3,1]], [[1,3],[3,2]], [[2,4],[4,0]]] },
+        { size: 5, pairs: [[[0,0],[4,0]], [[1,1],[1,3]], [[0,4],[4,3]], [[1,2],[4,1]], [[2,3],[4,2]]] }
+      ],
+      mid: [
+        { size: 6, pairs: [[[0,0],[3,2]], [[0,5],[4,3]], [[2,2],[3,0]], [[1,5],[5,3]], [[2,1],[4,0]], [[5,0],[4,2]]] },
+        { size: 6, pairs: [[[0,0],[5,1]], [[1,1],[2,4]], [[0,5],[3,4]], [[1,3],[4,1]], [[2,3],[4,5]], [[3,2],[5,5]]] }
+      ],
+      hard: [
+        { size: 7, pairs: [[[0,0],[3,2]], [[2,4],[2,6]], [[2,2],[4,0]], [[1,5],[4,3]], [[2,1],[6,1]], [[3,6],[4,2]], [[6,2],[5,6]]] }
+      ]
+    };
+
+    let levelKey = 'easy';
+    let puzzleIdx = 0;
+    let size = 5;
+    let endpoints = [];
+    let epMap = {};
+    let paths = {};
+    let draggingColor = -1;
+    let won = false;
+
+    function transformPt(r, c, n, rot, flip) {
+      let nr = r, nc = c;
+      if (flip) nc = n - 1 - nc;
+      for (let i = 0; i < rot; i++) { const t = nr; nr = nc; nc = n - 1 - t; }
+      return [nr, nc];
+    }
+
+    function loadPuzzle(key, next = false) {
+      if (key) { levelKey = key; puzzleIdx = 0; }
+      const list = PUZZLES[levelKey];
+      if (next) puzzleIdx = (puzzleIdx + 1) % list.length;
+      const base = list[puzzleIdx];
+      size = base.size;
+      const rot = Math.floor(Math.random() * 4);
+      const flip = Math.random() < 0.5;
+
+      endpoints = base.pairs.map((p, i) => ({
+        color: i,
+        a: transformPt(p[0][0], p[0][1], size, rot, flip),
+        b: transformPt(p[1][0], p[1][1], size, rot, flip)
+      }));
+      epMap = {};
+      paths = {};
+      endpoints.forEach(ep => {
+        epMap[`${ep.a[0]},${ep.a[1]}`] = ep.color;
+        epMap[`${ep.b[0]},${ep.b[1]}`] = ep.color;
+        paths[ep.color] = [];
+      });
+      draggingColor = -1; won = false;
+      renderShell();
+      drawBoard();
+    }
+
+    function clearPaths() {
+      endpoints.forEach(ep => { paths[ep.color] = []; });
+      draggingColor = -1; won = false;
+      updateStatus();
+      drawBoard();
+    }
+
+    function sameCell(a, b) { return a && b && a[0] === b[0] && a[1] === b[1]; }
+    function isAdj(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1; }
+
+    function isColorConnected(ci) {
+      const p = paths[ci];
+      if (!p || p.length < 2) return false;
+      const ep = endpoints[ci];
+      return (sameCell(p[0], ep.a) && sameCell(p[p.length - 1], ep.b)) ||
+             (sameCell(p[0], ep.b) && sameCell(p[p.length - 1], ep.a));
+    }
+
+    function countFilledCells() {
+      const seen = new Set();
+      endpoints.forEach(ep => {
+        seen.add(`${ep.a[0]},${ep.a[1]}`);
+        seen.add(`${ep.b[0]},${ep.b[1]}`);
+      });
+      Object.values(paths).forEach(p => p.forEach(([r, c]) => seen.add(`${r},${c}`)));
+      return seen.size;
+    }
+
+    function findCellOwner(r, c) {
+      for (const [ci, p] of Object.entries(paths)) {
+        const idx = p.findIndex(pt => pt[0] === r && pt[1] === c);
+        if (idx >= 0) return { color: parseInt(ci, 10), idx };
+      }
+      return null;
+    }
+
+    function updateStatus() {
+      const connCnt = endpoints.filter(ep => isColorConnected(ep.color)).length;
+      const filled = countFilledCells();
+      const pct = Math.round((filled / (size * size)) * 100);
+      const statEl = root.querySelector('#clStat');
+      const tipEl = root.querySelector('#clTip');
+      if (statEl) statEl.textContent = `연결 ${connCnt}/${endpoints.length} · 채움 ${pct}%`;
+      if (tipEl) {
+        if (won) tipEl.textContent = '';
+        else if (connCnt === endpoints.length && filled < size * size) tipEl.textContent = '✨ 모든 색이 연결됐어요! 빈 칸 없이 100% 채우면 클리어!';
+        else tipEl.textContent = '같은 색 점을 손가락으로 드래그해 선이 겹치지 않게 100% 연결하세요.';
+      }
+      const winBox = root.querySelector('#clWinBox');
+      if (winBox) {
+        if (won && !winBox.dataset.shown) {
+          winBox.dataset.shown = '1';
+          winBox.innerHTML = `
+            <div style="text-align:center; padding:14px; background:var(--gold-dim); border:1px solid var(--border-strong); border-radius:12px; margin-top:12px;">
+              <div style="font-size:17px; font-weight:900; color:var(--gold-light);">🌈 컬러링크 (${size}×${size}) 100% 완벽 클리어!</div>
+              ${buildAwardBar(`컬러링크 ${size}×${size} 클리어`)}
+              <button class="btn btn-primary btn-sm" id="clNextAfterWin" style="margin-top:10px;">다음 퍼즐 도전</button>
+            </div>
+          `;
+          winBox.querySelector('#clNextAfterWin').onclick = () => loadPuzzle(levelKey, true);
+          bindAwardButtons(winBox);
+        } else if (!won) {
+          winBox.dataset.shown = '';
+          winBox.innerHTML = '';
+        }
+      }
+    }
+
+    function checkWin() {
+      const allConn = endpoints.every(ep => isColorConnected(ep.color));
+      const full = countFilledCells() === size * size;
+      if (allConn && full && !won) {
+        won = true;
+        draggingColor = -1;
+        playTone(659, 0.09, 'sine', 0.14);
+        setTimeout(() => playTone(784, 0.09, 'sine', 0.14), 90);
+        setTimeout(() => playTone(1046, 0.18, 'sine', 0.16), 180);
+      }
+      updateStatus();
+    }
+
+    function getCellFromPointer(cv, e) {
+      const rect = cv.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * cv.width;
+      const y = ((e.clientY - rect.top) / rect.height) * cv.height;
+      const pad = 16;
+      const cell = (cv.width - pad * 2) / size;
+      const c = Math.floor((x - pad) / cell);
+      const r = Math.floor((y - pad) / cell);
+      if (r < 0 || r >= size || c < 0 || c >= size) return null;
+      return [r, c];
+    }
+
+    function handleDown(cv, e) {
+      if (won) return;
+      const pt = getCellFromPointer(cv, e);
+      if (!pt) return;
+      const [r, c] = pt;
+      const key = `${r},${c}`;
+      if (epMap[key] !== undefined) {
+        const ci = epMap[key];
+        draggingColor = ci;
+        paths[ci] = [[r, c]];
+        playTone(440 + ci * 45, 0.05, 'triangle', 0.1);
+        drawBoard(); updateStatus();
+        return;
+      }
+      const owner = findCellOwner(r, c);
+      if (owner) {
+        draggingColor = owner.color;
+        paths[owner.color] = paths[owner.color].slice(0, owner.idx + 1);
+        drawBoard(); updateStatus();
+      }
+    }
+
+    function handleMove(cv, e) {
+      if (won || draggingColor < 0) return;
+      const pt = getCellFromPointer(cv, e);
+      if (!pt) return;
+      const [r, c] = pt;
+      const p = paths[draggingColor];
+      if (!p || !p.length) return;
+      const last = p[p.length - 1];
+      if (sameCell(last, pt)) return;
+
+      if (isColorConnected(draggingColor)) {
+        if (p.length >= 2 && sameCell(p[p.length - 2], pt)) {
+          p.pop();
+          drawBoard(); updateStatus();
+        }
+        return;
+      }
+
+      if (!isAdj(last, pt)) return;
+
+      if (p.length >= 2 && sameCell(p[p.length - 2], pt)) {
+        p.pop();
+        drawBoard(); updateStatus();
+        return;
+      }
+
+      const key = `${r},${c}`;
+      if (epMap[key] !== undefined && epMap[key] !== draggingColor) return;
+
+      const selfIdx = p.findIndex(x => sameCell(x, pt));
+      if (selfIdx >= 0) {
+        paths[draggingColor] = p.slice(0, selfIdx + 1);
+        drawBoard(); updateStatus();
+        return;
+      }
+
+      const owner = findCellOwner(r, c);
+      if (owner && owner.color !== draggingColor) {
+        paths[owner.color] = paths[owner.color].slice(0, owner.idx);
+      }
+
+      p.push(pt);
+      if (isColorConnected(draggingColor)) {
+        playTone(760 + draggingColor * 30, 0.09, 'sine', 0.14);
+      } else {
+        playTone(360 + p.length * 14, 0.03, 'triangle', 0.06);
+      }
+      drawBoard();
+      checkWin();
+    }
+
+    function drawBoard() {
+      const cv = root.querySelector('#clCanvas');
+      if (!cv) return;
+      const ctx = cv.getContext('2d');
+      const W = cv.width, pad = 16;
+      const cell = (W - pad * 2) / size;
+
+      ctx.clearRect(0, 0, W, W);
+      ctx.fillStyle = '#070b15';
+      ctx.fillRect(0, 0, W, W);
+
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          const x = pad + c * cell, y = pad + r * cell;
+          const owner = findCellOwner(r, c);
+          ctx.fillStyle = owner ? `${PALETTE[owner.color]}22` : '#0f1629';
+          ctx.strokeStyle = 'rgba(212,175,55,0.2)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(x + 3, y + 3, cell - 6, cell - 6, 10);
+          ctx.fill(); ctx.stroke();
+        }
+      }
+
+      endpoints.forEach(ep => {
+        const p = paths[ep.color];
+        if (!p || p.length < 2) return;
+        const col = PALETTE[ep.color];
+        ctx.save();
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = cell * 0.34;
+        ctx.shadowColor = col; ctx.shadowBlur = 14;
+        ctx.beginPath();
+        p.forEach(([r, c], i) => {
+          const cx = pad + c * cell + cell / 2;
+          const cy = pad + r * cell + cell / 2;
+          if (i === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
+        });
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = cell * 0.1;
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      endpoints.forEach(ep => {
+        const col = PALETTE[ep.color];
+        const connected = isColorConnected(ep.color);
+        [ep.a, ep.b].forEach(([r, c]) => {
+          const cx = pad + c * cell + cell / 2;
+          const cy = pad + r * cell + cell / 2;
+          ctx.save();
+          ctx.beginPath(); ctx.arc(cx, cy, cell * 0.32, 0, Math.PI * 2);
+          ctx.fillStyle = col;
+          ctx.shadowColor = col; ctx.shadowBlur = connected ? 18 : 8;
+          ctx.fill();
+          ctx.lineWidth = connected ? 3.5 : 2;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+          if (connected) {
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#080b14';
+            ctx.font = `900 ${Math.round(cell * 0.28)}px sans-serif`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText('✓', cx, cy + 1);
+          }
+          ctx.restore();
+        });
+      });
+    }
+
+    function renderShell() {
+      root.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div class="pills">
+            <button class="pill ${levelKey === 'easy' ? 'active' : ''}" data-cl-lvl="easy">초급 (5×5)</button>
+            <button class="pill ${levelKey === 'mid' ? 'active' : ''}" data-cl-lvl="mid">중급 (6×6)</button>
+            <button class="pill ${levelKey === 'hard' ? 'active' : ''}" data-cl-lvl="hard">데스매치 (7×7)</button>
+          </div>
+          <div id="clStat" style="font-size:13px; font-weight:800; color:var(--gold-light);">연결 0/${endpoints.length} · 채움 0%</div>
+        </div>
+        <div id="clTip" style="font-size:12.5px; color:var(--muted); margin-bottom:10px; text-align:center;">
+          같은 색 점을 손가락으로 드래그해 선이 겹치지 않게 100% 연결하세요.
+        </div>
+        <div style="display:flex; flex-direction:column; align-items:center;">
+          <canvas id="clCanvas" width="560" height="560" style="width:100%; max-width:356px; height:auto; border-radius:14px; border:1.5px solid var(--border-strong); touch-action:none; cursor:pointer; box-shadow:0 10px 26px rgba(0,0,0,0.5);"></canvas>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button class="btn btn-sm" id="clClear">선 지우기</button>
+            <button class="btn btn-primary btn-sm" id="clNew">새 퍼즐</button>
+          </div>
+          <div id="clWinBox" style="width:100%; max-width:360px;"></div>
+        </div>
+      `;
+
+      const cv = root.querySelector('#clCanvas');
+      cv.addEventListener('pointerdown', e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); handleDown(cv, e); });
+      cv.addEventListener('pointermove', e => { if (draggingColor >= 0) { e.preventDefault(); handleMove(cv, e); } });
+      const endDrag = () => { draggingColor = -1; };
+      cv.addEventListener('pointerup', endDrag);
+      cv.addEventListener('pointercancel', endDrag);
+
+      root.querySelectorAll('[data-cl-lvl]').forEach(b => b.onclick = () => loadPuzzle(b.dataset.clLvl, false));
+      root.querySelector('#clClear').onclick = clearPaths;
+      root.querySelector('#clNew').onclick = () => loadPuzzle(levelKey, true);
+      updateStatus();
+    }
+
+    loadPuzzle('easy', false);
+  }
+
+  // =========================================================================
   // GAME MISSION SHARE CARD (Dad Studio)
   // =========================================================================
   function buildMissionShareCard() {
@@ -1427,6 +1768,7 @@
             <label>미션 게임</label>
             <select id="gmGame">
               <option value="mines">💣 지뢰찾기 클리어</option>
+              <option value="colorlink">🌈 컬러링크 (100% 연결)</option>
               <option value="stairs">🏃‍♂️ 무한의 계단 (50층 돌파)</option>
               <option value="baseball">🧠 숫자야구 (3자리 추리)</option>
               <option value="memory">⚡ 메모리 패턴 (5라운드)</option>
@@ -1460,7 +1802,8 @@
     function parseGamePaste(raw) {
       const txt = (raw || '').trim();
       if (!txt) { if (typeof showToast === 'function') showToast('붙여넣은 텍스트가 없습니다.'); return; }
-      if (/계단|stairs/i.test(txt)) selGame.value = 'stairs';
+      if (/컬러\s*링크|color\s*link/i.test(txt)) selGame.value = 'colorlink';
+      else if (/계단|stairs/i.test(txt)) selGame.value = 'stairs';
       else if (/야구|baseball/i.test(txt)) selGame.value = 'baseball';
       else if (/메모리|패턴|기억|memory/i.test(txt)) selGame.value = 'memory';
       else if (/포커|카드|poker/i.test(txt)) selGame.value = 'poker';
@@ -1496,6 +1839,7 @@
       const loc = inpLoc.value.trim() || '글로리아 정문 앞';
       const names = {
         mines: '💣 지뢰찾기를 클리어하면',
+        colorlink: '🌈 컬러링크를 100% 연결해 클리어하면',
         stairs: '🏃‍♂️ 무한의 계단 50층을 돌파하면',
         baseball: '🧠 숫자야구 3자리 추리에 성공하면',
         memory: '⚡ 메모리 패턴 5라운드를 클리어하면',
@@ -1532,7 +1876,7 @@
   }
 
   // =========================================================================
-  // MOUNT GAME LOUNGE (5 Games!)
+  // MOUNT GAME LOUNGE (6 Games!)
   // =========================================================================
   window.initAppasGames = function () {
     const lounge = document.getElementById('gamesLounge');
@@ -1542,6 +1886,7 @@
       const g = (activeMission && activeMission.g) || ((initialRoomCode || matchCodeParam) ? 'poker' : 'mines');
       const titles = {
         mines: '💣 지뢰찾기 미션',
+        colorlink: '🌈 컬러링크 미션',
         stairs: '🏃‍♂️ 무한의 계단 미션',
         baseball: '🧠 숫자야구 미션',
         memory: '⚡ 메모리 패턴 미션',
@@ -1559,6 +1904,7 @@
       `;
       const mount = lounge.querySelector('#missionMount');
       if (g === 'poker') initPoker(mount);
+      else if (g === 'colorlink') initColorLink(mount);
       else if (g === 'stairs') initStairs(mount);
       else if (g === 'baseball') initBaseball(mount);
       else if (g === 'memory') initMemory(mount);
@@ -1571,16 +1917,18 @@
       ${shareCard}
       <div class="card">
         <div class="section-title">
-          <span>🎮 아빠스플랜 미니게임 라운지 (5종)</span>
+          <span>🎮 아빠스플랜 미니게임 라운지 (6종)</span>
           <div class="pills" id="gameSwitchPills">
-            <button class="pill active" data-game="stairs">🏃‍♂️ 무한의 계단</button>
+            <button class="pill active" data-game="colorlink">🌈 컬러링크</button>
+            <button class="pill" data-game="stairs">🏃‍♂️ 무한의 계단</button>
             <button class="pill" data-game="baseball">🧠 숫자야구</button>
             <button class="pill" data-game="memory">⚡ 메모리 패턴</button>
             <button class="pill" data-game="mines">💣 지뢰찾기</button>
             <button class="pill" data-game="poker">🃏 인디언 포커</button>
           </div>
         </div>
-        <div id="game-stairs" class="game-subpanel active"></div>
+        <div id="game-colorlink" class="game-subpanel active"></div>
+        <div id="game-stairs" class="game-subpanel" style="display:none;"></div>
         <div id="game-baseball" class="game-subpanel" style="display:none;"></div>
         <div id="game-memory" class="game-subpanel" style="display:none;"></div>
         <div id="game-mines" class="game-subpanel" style="display:none;"></div>
@@ -1589,6 +1937,7 @@
     `;
 
     if (!window.APPAS_KIDS_MODE) bindMissionShareCard(lounge);
+    initColorLink(lounge.querySelector('#game-colorlink'));
     initStairs(lounge.querySelector('#game-stairs'));
     initBaseball(lounge.querySelector('#game-baseball'));
     initMemory(lounge.querySelector('#game-memory'));
