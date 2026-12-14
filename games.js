@@ -188,36 +188,102 @@
   }
 
   // =========================================================================
-  // GAME 1: 🏀 데블스 농구 자유투 (Slingshot / Drag-Aim · 궤적 미리보기 · 스위시 콤보)
+  // GAME 1: 🏀 COURT KING 3D (3D 원근 NBA 스트리트 농구 · 스와이프 슛 · ON FIRE 콤보)
   // =========================================================================
   function initBasketball(root, lockedDiff = '') {
     const LEVELS = {
-      easy: { name: '초급 (5점)', goal: 5, time: 45, moveSpeed: 0 },
-      mid: { name: '중급 (9점)', goal: 9, time: 45, moveSpeed: 55 },
-      hard: { name: '데스매치 (13점)', goal: 13, time: 45, moveSpeed: 120 }
+      easy: { name: '초급 (5점)', goal: 5, time: 45, moveAmp: 0, moveSpd: 0, windMax: 0, rimScale: 1.12 },
+      mid: { name: '중급 (9점)', goal: 9, time: 45, moveAmp: 0.28, moveSpd: 1.35, windMax: 0, rimScale: 1.02 },
+      hard: { name: '데스매치 (13점)', goal: 13, time: 45, moveAmp: 0.42, moveSpd: 2.05, windMax: 0.22, rimScale: 0.94 }
     };
     const isLocked = Boolean(normDiff(lockedDiff));
     let levelKey = normDiff(lockedDiff) || 'easy';
-    let score = 0, streak = 0, timeLeft = 45, running = false, ended = false, won = false;
-    let hoopX = 480, hoopY = 230, hoopDir = 1, netSwish = 0;
-    const RIM_W = 104, BALL_R = 26, GRAV = 1550;
-    let ball = { x: 165, y: 540, vx: 0, vy: 0, rot: 0, flying: false, scored: false, touchedRim: false };
-    let drag = null, particles = [], popups = [], rafId = null, lastTime = 0;
+    let score = 0, streak = 0, shotsTaken = 0, timeLeft = 45;
+    let running = false, ended = false, won = false;
+    let hoopT = 0, hoopX = 0, wind = 0, netWave = 0, rimShake = 0, camShake = 0, flashAlpha = 0;
+    let shooterX = 0; // -0.55 to +0.55 in 3D world X
+    let isMoneyball = false;
+
+    // 3D world coords: X in [-1.2, 1.2], Y = height (0 = floor, 1.35 = rim), Z = depth (0 = shooter, 1.0 = hoop)
+    const HOOP_Z = 1.0;
+    const HOOP_Y = 1.28;
+    const BOARD_Z = 1.11;
+    const GRAV = 3.15;
+
+    let ball = {
+      x: 0, y: 0.34, z: 0.0,
+      vx: 0, vy: 0, vz: 0,
+      rotX: 0, rotZ: 0,
+      flying: false, scored: false, touchedRim: false, touchedBoard: false,
+      passedRimPlane: false, deadTimer: 0,
+      trail: []
+    };
+    let swipe = null;
+    let particles = [], popups = [], crowdFlashes = [];
+    let rafId = null, lastTime = 0;
 
     function cfg() { return LEVELS[levelKey]; }
 
-    function spawnBall() {
-      const rx = 120 + Math.random() * 140;
-      const ry = 490 + Math.random() * 75;
-      ball = { x: rx, y: ry, vx: 0, vy: 0, rot: 0, flying: false, scored: false, touchedRim: false };
+    // Perspective projection from 3D world (x, y, z) to canvas (720 x 820)
+    const W = 720, H = 820;
+    const CAM_Y = 0.72, CAM_Z = -0.78, FOCAL = 590;
+    function project(wx, wy, wz) {
+      const dz = Math.max(0.18, wz - CAM_Z);
+      const scale = FOCAL / dz;
+      const sx = W * 0.5 + wx * scale;
+      const sy = H * 0.62 - (wy - CAM_Y) * scale;
+      return { x: sx, y: sy, s: scale };
+    }
+
+    function spawnBall(moveSpot) {
+      if (moveSpot && score > 0) {
+        const spots = [-0.46, -0.22, 0, 0.22, 0.46];
+        shooterX = spots[Math.floor(Math.random() * spots.length)];
+      } else if (!moveSpot) {
+        shooterX = 0;
+      }
+      isMoneyball = ((shotsTaken + 1) % 4 === 0);
+      wind = cfg().windMax > 0 ? (Math.random() * 2 - 1) * cfg().windMax : 0;
+      ball = {
+        x: shooterX, y: 0.30, z: 0.0,
+        vx: 0, vy: 0, vz: 0,
+        rotX: 0, rotZ: 0,
+        flying: false, scored: false, touchedRim: false, touchedBoard: false,
+        passedRimPlane: false, deadTimer: 0,
+        trail: []
+      };
+    }
+
+    function spawnBurst(sx, sy, color, count, speed = 260) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = speed * (0.35 + Math.random() * 0.85);
+        particles.push({
+          x: sx, y: sy,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 90,
+          life: 0.55 + Math.random() * 0.45, maxLife: 1.0,
+          col: color, r: 3 + Math.random() * 5, grav: 520
+        });
+      }
+    }
+
+    function addPopup(text, sx, sy, color, size = 34) {
+      popups.push({ text, x: sx, y: sy, color, size, life: 1.15, maxLife: 1.15 });
+    }
+
+    function playSwishSfx(onFire) {
+      playTone(onFire ? 740 : 620, 0.08, 'sine', 0.14);
+      setTimeout(() => playTone(onFire ? 980 : 840, 0.11, 'triangle', 0.14), 60);
+      setTimeout(() => playTone(onFire ? 1320 : 1120, 0.16, 'sine', 0.13), 120);
     }
 
     function resetGame(key) {
       if (key) levelKey = key;
-      score = 0; streak = 0; timeLeft = cfg().time; running = false; ended = false; won = false;
-      hoopX = 490; hoopY = 230; hoopDir = 1; netSwish = 0;
-      particles = []; popups = []; drag = null;
-      spawnBall();
+      score = 0; streak = 0; shotsTaken = 0; timeLeft = cfg().time;
+      running = false; ended = false; won = false;
+      hoopT = 0; hoopX = 0; netWave = 0; rimShake = 0; camShake = 0; flashAlpha = 0;
+      particles = []; popups = []; swipe = null;
+      spawnBall(false);
       renderShell();
       if (!rafId) { lastTime = performance.now(); rafId = requestAnimationFrame(loop); }
     }
@@ -225,16 +291,16 @@
     function finishGame(isWin) {
       ended = true; running = false; won = isWin;
       if (score > gameRecords.basketBest) { gameRecords.basketBest = score; saveRecords(); }
-      if (isWin) playWinFanfare(); else playTone(180, 0.25, 'sawtooth', 0.13);
+      if (isWin) playWinFanfare(); else playTone(165, 0.28, 'sawtooth', 0.13);
       const box = root.querySelector('#bkResult');
       if (box) {
         box.innerHTML = `
           <div style="text-align:center; padding:14px; background:${isWin ? 'var(--gold-dim)' : 'rgba(217,72,88,0.16)'}; border:1px solid ${isWin ? 'var(--border-strong)' : 'rgba(217,72,88,0.45)'}; border-radius:12px; margin-top:12px;">
             <div style="font-size:17px; font-weight:900; color:${isWin ? 'var(--gold-light)' : '#ff9ca7'};">
-              ${isWin ? `🏀 ${cfg().name} 목표 달성! (최종 ${score}점)` : `⏱ 시간 종료! (${score} / ${cfg().goal}점)`}
+              ${isWin ? `🏆 ${score}점 클리어! 코트 킹 등극!` : `⏱️ 버저 비터 종료! (${score} / ${cfg().goal}점)`}
             </div>
-            ${isWin ? buildAwardBar(`농구 자유투 ${cfg().name} 클리어`) : '<div style="font-size:12px; color:var(--muted); margin-top:4px;">림을 안 건드리고 넣으면 SWISH +2점!</div>'}
-            <button class="btn btn-primary btn-sm" id="bkRetry" style="margin-top:10px;">다시 도전</button>
+            ${isWin ? buildAwardBar(`코트 킹 3D 농구 ${cfg().name} 클리어`) : ''}
+            <button class="btn btn-primary btn-sm" id="bkRetry" style="margin-top:10px;">다시 도전하기</button>
           </div>
         `;
         box.querySelector('#bkRetry').onclick = () => resetGame(levelKey);
@@ -242,205 +308,626 @@
       }
     }
 
-    function computeLaunch(d) {
-      const dx = d.startX - d.curX;
-      const dy = d.startY - d.curY;
-      const mag = Math.hypot(dx, dy);
-      const clamped = Math.min(220, mag);
-      const scale = mag > 1 ? (clamped / mag) * 6.5 : 0;
-      return { vx: dx * scale, vy: dy * scale };
+    function computeShotVel(sw) {
+      const dx = sw.curX - sw.startX;
+      const dy = sw.startY - sw.curY; // upward swipe is positive
+      const clampedDy = Math.max(40, Math.min(340, dy));
+      // Normalized power around sweet spot (~185px swipe = perfect hoop distance)
+      const pwr = clampedDy / 185;
+      const flightT = 0.88;
+      // Ideal vz to reach HOOP_Z in flightT is ~1.14
+      const vz = 0.72 + pwr * 0.44;
+      // Ideal vy so ball arcs above HOOP_Y and descends smoothly
+      const vy = 1.68 + pwr * 0.88;
+      // Lateral aim combines shooter offset compensation + player swipe dx
+      const aimX = (dx / 235) * 0.92;
+      const vx = aimX / flightT;
+      return { vx, vy, vz };
     }
 
-    function collideCircle(cx, cy, cr) {
-      const dx = ball.x - cx, dy = ball.y - cy;
-      const dist = Math.hypot(dx, dy);
-      const minD = BALL_R + cr;
-      if (dist > 0 && dist < minD) {
-        const nx = dx / dist, ny = dy / dist;
-        ball.x = cx + nx * minD;
-        ball.y = cy + ny * minD;
-        const dot = ball.vx * nx + ball.vy * ny;
-        if (dot < 0) {
-          ball.vx = (ball.vx - 2 * dot * nx) * 0.72;
-          ball.vy = (ball.vy - 2 * dot * ny) * 0.72;
-          ball.touchedRim = true;
-          playTone(260, 0.05, 'triangle', 0.11);
+    function updateHud() {
+      const scEl = root.querySelector('#bkScore');
+      const tmEl = root.querySelector('#bkTime');
+      const stEl = root.querySelector('#bkStreak');
+      if (scEl) scEl.textContent = `${score} / ${cfg().goal}점`;
+      if (tmEl) tmEl.textContent = `⏱️ ${Math.max(0, timeLeft).toFixed(1)}s`;
+      if (stEl) stEl.textContent = streak >= 3 ? `🔥 ON FIRE x${streak}` : (streak > 0 ? `✨ ${streak}연속` : `🏆 최고 ${gameRecords.basketBest}점`);
+    }
+
+    function step(dt) {
+      if (ended) return;
+      if (running) {
+        timeLeft -= dt;
+        if (timeLeft <= 0) {
+          timeLeft = 0;
+          updateHud();
+          finishGame(score >= cfg().goal);
+          return;
         }
       }
+
+      // Move hoop smoothly on mid/hard
+      if (cfg().moveAmp > 0) {
+        hoopT += dt * cfg().moveSpd;
+        hoopX = Math.sin(hoopT) * cfg().moveAmp;
+      } else {
+        hoopX = 0;
+      }
+
+      if (netWave > 0) netWave = Math.max(0, netWave - dt * 2.2);
+      if (rimShake > 0) rimShake = Math.max(0, rimShake - dt * 4.5);
+      if (camShake > 0) camShake = Math.max(0, camShake - dt * 24);
+      if (flashAlpha > 0) flashAlpha = Math.max(0, flashAlpha - dt * 2.4);
+
+      // Ambient stadium camera flashes
+      if (Math.random() < dt * 2.8) {
+        crowdFlashes.push({
+          x: 40 + Math.random() * (W - 80),
+          y: 120 + Math.random() * 210,
+          life: 0.25 + Math.random() * 0.25,
+          maxLife: 0.5
+        });
+      }
+      crowdFlashes.forEach(f => f.life -= dt);
+      crowdFlashes = crowdFlashes.filter(f => f.life > 0);
+
+      // Ball 3D physics
+      if (ball.flying) {
+        const prevY = ball.y;
+        const prevZ = ball.z;
+        ball.vx += wind * dt * 0.85;
+        ball.vy -= GRAV * dt;
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+        ball.z += ball.vz * dt;
+        ball.rotX += dt * 11;
+        ball.rotZ += ball.vx * dt * 3;
+
+        // Trail for On Fire / Moneyball / fast arc
+        const p = project(ball.x, ball.y, ball.z);
+        ball.trail.push({ x: p.x, y: p.y, r: Math.max(6, 0.115 * p.s), life: 0.32 });
+        if (ball.trail.length > 16) ball.trail.shift();
+
+        const rimR = 0.205 * cfg().rimScale;
+        const ballR = 0.105;
+
+        // Backboard collision (glass bounce!)
+        if (!ball.scored && prevZ < BOARD_Z - ballR && ball.z >= BOARD_Z - ballR) {
+          if (Math.abs(ball.x - hoopX) < 0.44 && ball.y > HOOP_Y - 0.12 && ball.y < HOOP_Y + 0.56) {
+            ball.z = BOARD_Z - ballR;
+            ball.vz = -Math.abs(ball.vz) * 0.48;
+            ball.vx *= 0.72;
+            ball.vy *= 0.82;
+            ball.touchedBoard = true;
+            playTone(290, 0.06, 'square', 0.09);
+            const bp = project(ball.x, ball.y, ball.z);
+            spawnBurst(bp.x, bp.y, '#e0f2fe', 8, 120);
+          }
+        }
+
+        // Rim collision & Scoring check when descending near HOOP_Y
+        if (!ball.scored && ball.vy < 0 && prevY >= HOOP_Y && ball.y <= HOOP_Y) {
+          const distToCenter = Math.hypot(ball.x - hoopX, ball.z - HOOP_Z);
+          if (distToCenter < rimR * 0.86) {
+            // SCORE!!
+            ball.scored = true;
+            ball.vx *= 0.22;
+            ball.vz *= 0.22;
+            ball.vy = -0.85;
+            netWave = 1.0;
+            rimShake = ball.touchedRim ? 0.8 : 0.25;
+            streak += 1;
+            const onFire = streak >= 3;
+            const isSwish = !ball.touchedRim && !ball.touchedBoard;
+            const isBank = ball.touchedBoard && !ball.touchedRim;
+            let pts = 1;
+            if (isMoneyball) pts += 1;
+            if (isSwish || onFire) pts += 1;
+            score += pts;
+
+            const hp = project(hoopX, HOOP_Y, HOOP_Z);
+            if (onFire) {
+              camShake = 9;
+              flashAlpha = 0.35;
+              spawnBurst(hp.x, hp.y, '#ff6b2b', 28, 340);
+              spawnBurst(hp.x, hp.y, '#fde047', 20, 280);
+              addPopup(`🔥 ON FIRE! +${pts}`, hp.x, hp.y - 52, '#fde047', 40);
+            } else if (isMoneyball) {
+              camShake = 7;
+              spawnBurst(hp.x, hp.y, '#facc15', 24, 300);
+              addPopup(`🌟 MONEYBALL! +${pts}`, hp.x, hp.y - 48, '#fde047', 36);
+            } else if (isSwish) {
+              camShake = 5;
+              spawnBurst(hp.x, hp.y, '#38bdf8', 20, 260);
+              addPopup(`✨ SWISH! +${pts}`, hp.x, hp.y - 44, '#7dd3fc', 36);
+            } else if (isBank) {
+              spawnBurst(hp.x, hp.y, '#a7f3d0', 16, 220);
+              addPopup(`💎 BANK SHOT! +${pts}`, hp.x, hp.y - 44, '#6ee7b7', 34);
+            } else {
+              spawnBurst(hp.x, hp.y, '#fbbf24', 14, 210);
+              addPopup(`🏀 GOAL! +${pts}`, hp.x, hp.y - 40, '#fde68a', 32);
+            }
+            playSwishSfx(onFire);
+
+            if (score >= cfg().goal) {
+              updateHud();
+              setTimeout(() => { if (!ended) finishGame(true); }, 360);
+            }
+          } else if (distToCenter < rimR + ballR * 0.9) {
+            // Clank off the rim!
+            ball.touchedRim = true;
+            rimShake = 1.0;
+            camShake = 4;
+            const nx = (ball.x - hoopX) / Math.max(0.01, distToCenter);
+            const nz = (ball.z - HOOP_Z) / Math.max(0.01, distToCenter);
+            ball.vx = nx * 0.95 + (Math.random() - 0.5) * 0.2;
+            ball.vz = nz * 0.65;
+            ball.vy = Math.abs(ball.vy) * 0.45 + 0.5;
+            playTone(210, 0.09, 'sawtooth', 0.11);
+            const rp = project(ball.x, ball.y, ball.z);
+            spawnBurst(rp.x, rp.y, '#fb923c', 10, 160);
+          }
+        }
+
+        // Floor bounce
+        if (ball.y < 0.11) {
+          ball.y = 0.11;
+          ball.vy = Math.abs(ball.vy) * 0.52;
+          ball.vx *= 0.8;
+          ball.vz *= 0.8;
+          if (ball.vy > 0.35) playTone(140, 0.06, 'sine', 0.09);
+        }
+
+        ball.deadTimer += dt;
+        if (ball.deadTimer > 1.75 || ball.z > 2.0 || Math.abs(ball.x) > 1.9 || (ball.scored && ball.y < 0.25)) {
+          if (!ball.scored) {
+            streak = 0;
+            const mp = project(Math.max(-0.7, Math.min(0.7, ball.x)), 0.75, 0.75);
+            addPopup('MISS', mp.x, mp.y, '#fda4af', 28);
+          }
+          shotsTaken += 1;
+          spawnBall(true);
+        }
+      }
+
+      ball.trail.forEach(t => t.life -= dt);
+      ball.trail = ball.trail.filter(t => t.life > 0);
+      particles.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.grav * dt; p.life -= dt; });
+      particles = particles.filter(p => p.life > 0);
+      popups.forEach(p => { p.y -= 52 * dt; p.life -= dt; });
+      popups = popups.filter(p => p.life > 0);
+      updateHud();
+    }
+
+    function drawBall3D(c, sx, sy, r, rotX, rotZ, onFire, money) {
+      c.save();
+      c.translate(sx, sy);
+
+      // Fire aura when ON FIRE
+      if (onFire) {
+        const fg = c.createRadialGradient(0, 0, r * 0.5, 0, 0, r * 1.85);
+        fg.addColorStop(0, 'rgba(255, 190, 40, 0.75)');
+        fg.addColorStop(0.5, 'rgba(255, 78, 20, 0.42)');
+        fg.addColorStop(1, 'rgba(255, 40, 0, 0)');
+        c.fillStyle = fg;
+        c.beginPath(); c.arc(0, 0, r * 1.85, 0, Math.PI * 2); c.fill();
+      } else if (money) {
+        const mg = c.createRadialGradient(0, 0, r * 0.6, 0, 0, r * 1.55);
+        mg.addColorStop(0, 'rgba(250, 204, 21, 0.55)');
+        mg.addColorStop(1, 'rgba(250, 204, 21, 0)');
+        c.fillStyle = mg;
+        c.beginPath(); c.arc(0, 0, r * 1.55, 0, Math.PI * 2); c.fill();
+      }
+
+      c.rotate(rotZ);
+      // 3D lit sphere gradient
+      const bg = c.createRadialGradient(-r * 0.34, -r * 0.36, r * 0.1, 0, 0, r);
+      if (money) {
+        bg.addColorStop(0, '#fef9c3');
+        bg.addColorStop(0.35, '#facc15');
+        bg.addColorStop(0.75, '#ca8a04');
+        bg.addColorStop(1, '#713f12');
+      } else if (onFire) {
+        bg.addColorStop(0, '#fff7ed');
+        bg.addColorStop(0.3, '#fb923c');
+        bg.addColorStop(0.75, '#dc2626');
+        bg.addColorStop(1, '#450a0a');
+      } else {
+        bg.addColorStop(0, '#fdba74');
+        bg.addColorStop(0.32, '#f97316');
+        bg.addColorStop(0.76, '#c2410c');
+        bg.addColorStop(1, '#431407');
+      }
+      c.fillStyle = bg;
+      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill();
+
+      // Clip seams inside sphere
+      c.save();
+      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip();
+      c.strokeStyle = money ? 'rgba(66,32,6,0.75)' : 'rgba(28,12,4,0.82)';
+      c.lineWidth = Math.max(1.8, r * 0.075);
+
+      const seamOff = Math.sin(rotX) * r * 0.52;
+      // Horizontal curved seam
+      c.beginPath();
+      c.moveTo(-r, seamOff * 0.4);
+      c.quadraticCurveTo(0, seamOff, r, seamOff * 0.4);
+      c.stroke();
+      // Vertical seam
+      c.beginPath();
+      c.moveTo(0, -r);
+      c.quadraticCurveTo(Math.cos(rotX) * r * 0.25, 0, 0, r);
+      c.stroke();
+      // Side curved ribs
+      c.beginPath(); c.arc(-r * 0.88, 0, r * 0.72, -1.0, 1.0); c.stroke();
+      c.beginPath(); c.arc(r * 0.88, 0, r * 0.72, Math.PI - 1.0, Math.PI + 1.0); c.stroke();
+
+      // Specular rim highlight
+      c.fillStyle = 'rgba(255,255,255,0.22)';
+      c.beginPath(); c.ellipse(-r * 0.32, -r * 0.34, r * 0.26, r * 0.14, -0.6, 0, Math.PI * 2); c.fill();
+      c.restore();
+
+      c.strokeStyle = 'rgba(0,0,0,0.35)';
+      c.lineWidth = 1.5;
+      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke();
+      c.restore();
+    }
+
+    function drawNet(c, rimCx, rimCy, rimRx, rimRy, wave) {
+      const cols = 9;
+      const netH = rimRx * 1.18;
+      const sway = Math.sin(wave * Math.PI * 5) * wave * 18;
+      const flare = wave * 10;
+
+      c.save();
+      c.strokeStyle = 'rgba(241, 245, 249, 0.88)';
+      c.lineWidth = 2.4;
+      const topPts = [];
+      const midPts = [];
+      const botPts = [];
+      for (let i = 0; i <= cols; i++) {
+        const t = i / cols;
+        const ang = Math.PI * t;
+        const tx = rimCx - Math.cos(ang) * rimRx;
+        const ty = rimCy + Math.sin(ang) * rimRy * 0.45;
+        const mx = rimCx - Math.cos(ang) * (rimRx * 0.76 + flare) + sway * 0.55;
+        const my = rimCy + netH * 0.52;
+        const bx = rimCx - Math.cos(ang) * (rimRx * 0.58 + flare * 1.3) + sway;
+        const by = rimCy + netH;
+        topPts.push({ x: tx, y: ty });
+        midPts.push({ x: mx, y: my });
+        botPts.push({ x: bx, y: by });
+      }
+      // Diamond weave
+      for (let i = 0; i < cols; i++) {
+        c.beginPath();
+        c.moveTo(topPts[i].x, topPts[i].y);
+        c.lineTo(midPts[i + 1].x, midPts[i + 1].y);
+        c.lineTo(botPts[i].x, botPts[i].y);
+        c.moveTo(topPts[i + 1].x, topPts[i + 1].y);
+        c.lineTo(midPts[i].x, midPts[i].y);
+        c.lineTo(botPts[i + 1].x, botPts[i + 1].y);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    function draw() {
+      const cv = root.querySelector('#bkCanvas');
+      if (!cv) return;
+      const c = cv.getContext('2d');
+      c.save();
+      if (camShake > 0.2) {
+        c.translate((Math.random() - 0.5) * camShake * 1.6, (Math.random() - 0.5) * camShake * 1.6);
+      }
+
+      // 1. Arena Upper Backdrop & Spotlights
+      const sky = c.createLinearGradient(0, 0, 0, H * 0.62);
+      sky.addColorStop(0, '#070b18');
+      sky.addColorStop(0.55, '#111a36');
+      sky.addColorStop(1, '#1e293b');
+      c.fillStyle = sky;
+      c.fillRect(0, 0, W, H);
+
+      // Stadium volumetric spotlights
+      [150, 360, 570].forEach((lx, idx) => {
+        const lg = c.createLinearGradient(lx, 0, lx + (idx - 1) * 90, H * 0.68);
+        lg.addColorStop(0, 'rgba(186, 230, 253, 0.16)');
+        lg.addColorStop(0.6, 'rgba(56, 189, 248, 0.04)');
+        lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        c.fillStyle = lg;
+        c.beginPath();
+        c.moveTo(lx - 22, 0); c.lineTo(lx + 22, 0);
+        c.lineTo(lx + 145 + (idx - 1) * 70, H * 0.68);
+        c.lineTo(lx - 145 + (idx - 1) * 70, H * 0.68);
+        c.closePath(); c.fill();
+      });
+
+      // Arena tiered crowd silhouettes
+      for (let tier = 0; tier < 3; tier++) {
+        const ty = 195 + tier * 58;
+        c.fillStyle = tier === 0 ? '#0d1428' : (tier === 1 ? '#131d38' : '#192647');
+        c.fillRect(0, ty, W, 62);
+        c.fillStyle = 'rgba(255,255,255,0.06)';
+        c.fillRect(0, ty, W, 2);
+        for (let cx = 14 + (tier * 9); cx < W; cx += 26) {
+          c.fillStyle = `rgba(${110 + (cx % 70)}, ${130 + (tier * 20)}, ${185 + (cx % 50)}, 0.24)`;
+          c.beginPath(); c.arc(cx, ty + 24 + Math.sin(cx * 0.3) * 4, 7.5, 0, Math.PI * 2); c.fill();
+        }
+      }
+
+      // Crowd camera flashes
+      crowdFlashes.forEach(f => {
+        const a = Math.sin((f.life / f.maxLife) * Math.PI);
+        c.fillStyle = `rgba(255, 255, 255, ${a * 0.85})`;
+        c.beginPath(); c.arc(f.x, f.y, 4 + a * 8, 0, Math.PI * 2); c.fill();
+      });
+
+      // Arena LED Ribbon Board
+      const ribY = 362;
+      c.fillStyle = '#090d1c';
+      c.fillRect(0, ribY, W, 38);
+      const ribGrad = c.createLinearGradient(0, ribY, W, ribY);
+      ribGrad.addColorStop(0, '#0284c7');
+      ribGrad.addColorStop(0.5, streak >= 3 ? '#f97316' : '#d4af37');
+      ribGrad.addColorStop(1, '#0284c7');
+      c.fillStyle = ribGrad;
+      c.fillRect(0, ribY, W, 3);
+      c.fillRect(0, ribY + 35, W, 3);
+      c.fillStyle = streak >= 3 ? '#fde047' : '#e2e8f0';
+      c.font = '900 17px system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.fillText(
+        streak >= 3 ? '🔥 ON FIRE MODE · BONUS POINTS ACTIVE 🔥' : '★ APPA\'S PLAN ARENA · COURT KING 3D ★',
+        W / 2, ribY + 25
+      );
+
+      // 2. 3D Polished Hardwood Court Floor
+      const floorTop = 400;
+      const wood = c.createLinearGradient(0, floorTop, 0, H);
+      wood.addColorStop(0, '#78350f');
+      wood.addColorStop(0.25, '#b45309');
+      wood.addColorStop(0.65, '#d97706');
+      wood.addColorStop(1, '#92400e');
+      c.fillStyle = wood;
+      c.fillRect(0, floorTop, W, H - floorTop);
+
+      // Perspective hardwood planks
+      c.strokeStyle = 'rgba(69, 26, 3, 0.28)';
+      c.lineWidth = 1.5;
+      for (let i = -8; i <= 8; i++) {
+        const p1 = project(i * 0.28, 0, 1.45);
+        const p2 = project(i * 0.28, 0, -0.35);
+        c.beginPath(); c.moveTo(p1.x, Math.max(floorTop, p1.y)); c.lineTo(p2.x, p2.y); c.stroke();
+      }
+      // Painted Key (lane)
+      const kFL = project(-0.48, 0, 1.3);
+      const kFR = project(0.48, 0, 1.3);
+      const kBR = project(0.48, 0, 0.32);
+      const kBL = project(-0.48, 0, 0.32);
+      c.fillStyle = 'rgba(15, 23, 42, 0.42)';
+      c.beginPath();
+      c.moveTo(kFL.x, kFL.y); c.lineTo(kFR.x, kFR.y);
+      c.lineTo(kBR.x, kBR.y); c.lineTo(kBL.x, kBL.y);
+      c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,0.75)';
+      c.lineWidth = 3;
+      c.stroke();
+
+      // 3-point arc
+      c.strokeStyle = 'rgba(255,255,255,0.62)';
+      c.lineWidth = 3.5;
+      c.beginPath();
+      for (let a = -1.15; a <= 1.15; a += 0.08) {
+        const pt = project(Math.sin(a) * 0.92, 0, 1.1 - Math.cos(a) * 0.96);
+        if (a === -1.15) c.moveTo(pt.x, pt.y); else c.lineTo(pt.x, pt.y);
+      }
+      c.stroke();
+
+      // Floor specular sheen
+      const sheen = c.createRadialGradient(W / 2, floorTop + 80, 20, W / 2, floorTop + 140, 340);
+      sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
+      sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = sheen;
+      c.fillRect(0, floorTop, W, H - floorTop);
+
+      // 3. Stanchion Pole & Tempered Glass Backboard
+      const shakeOff = Math.sin(rimShake * 30) * rimShake * 6;
+      const bCenter = project(hoopX, HOOP_Y + 0.24, BOARD_Z);
+      const bW = 0.86 * bCenter.s;
+      const bH = 0.56 * bCenter.s;
+      const bx = bCenter.x - bW / 2 + shakeOff;
+      const by = bCenter.y - bH / 2;
+
+      // Support pole behind board
+      const poleBot = project(hoopX, 0, BOARD_Z + 0.12);
+      c.fillStyle = '#0f172a';
+      c.fillRect(poleBot.x - 16, bCenter.y, 32, Math.max(0, poleBot.y - bCenter.y));
+      c.fillStyle = '#334155';
+      c.fillRect(poleBot.x - 6, bCenter.y, 8, Math.max(0, poleBot.y - bCenter.y));
+
+      // Glass backboard
+      c.save();
+      const glassGrad = c.createLinearGradient(bx, by, bx + bW, by + bH);
+      glassGrad.addColorStop(0, 'rgba(226, 242, 255, 0.34)');
+      glassGrad.addColorStop(0.5, 'rgba(148, 163, 184, 0.16)');
+      glassGrad.addColorStop(1, 'rgba(241, 245, 249, 0.30)');
+      c.fillStyle = glassGrad;
+      c.strokeStyle = streak >= 3 ? '#fbbf24' : '#f8fafc';
+      c.lineWidth = 6;
+      c.beginPath(); c.roundRect(bx, by, bW, bH, 10); c.fill(); c.stroke();
+
+      // Diagonal glass glare
+      c.fillStyle = 'rgba(255,255,255,0.16)';
+      c.beginPath();
+      c.moveTo(bx + 18, by + 6); c.lineTo(bx + 70, by + 6);
+      c.lineTo(bx + 26, by + bH - 6); c.lineTo(bx + 6, by + bH - 6);
+      c.closePath(); c.fill();
+
+      // Shooter's inner square
+      const sqW = bW * 0.38, sqH = bH * 0.42;
+      c.strokeStyle = streak >= 3 ? '#f97316' : '#ef4444';
+      c.lineWidth = 4;
+      c.strokeRect(bCenter.x - sqW / 2 + shakeOff, by + bH - sqH - 12, sqW, sqH);
+      c.restore();
+
+      // 4. Rim Back Half (drawn behind ball if ball is in front of HOOP_Z)
+      const rimP = project(hoopX, HOOP_Y, HOOP_Z);
+      const rimRx = 0.205 * cfg().rimScale * rimP.s;
+      const rimRy = rimRx * 0.26;
+      const rimCx = rimP.x + shakeOff;
+      const rimCy = rimP.y;
+
+      // Rim mount bracket
+      c.fillStyle = '#b91c1c';
+      c.fillRect(rimCx - 12, rimCy - 8, 24, 14);
+
+      // Back arc of rim
+      c.strokeStyle = streak >= 3 ? '#f59e0b' : '#dc2626';
+      c.lineWidth = 8;
+      c.beginPath();
+      c.ellipse(rimCx, rimCy, rimRx, rimRy, 0, Math.PI, Math.PI * 2);
+      c.stroke();
+
+      // 5. Dynamic Floor Shadow of the Ball
+      const shP = project(ball.x, 0.01, ball.z);
+      const shScale = Math.max(0.28, 1 - ball.y * 0.34);
+      const shRx = 0.115 * shP.s * shScale;
+      c.fillStyle = `rgba(0,0,0,${0.42 * shScale})`;
+      c.beginPath(); c.ellipse(shP.x, shP.y, shRx, shRx * 0.34, 0, 0, Math.PI * 2); c.fill();
+
+      // 6. Swipe 3D Aim Preview Arc (while dragging)
+      if (swipe && !ball.flying) {
+        const { vx, vy, vz } = computeShotVel(swipe);
+        c.save();
+        for (let i = 1; i <= 11; i++) {
+          const t = i * 0.068;
+          const px = ball.x + vx * t + 0.5 * wind * 0.85 * t * t;
+          const py = ball.y + vy * t - 0.5 * GRAV * t * t;
+          const pz = ball.z + vz * t;
+          const pt = project(px, py, pz);
+          const alpha = Math.max(0.12, 0.85 - i * 0.065);
+          c.fillStyle = isMoneyball ? `rgba(250,204,21,${alpha})` : `rgba(125,211,252,${alpha})`;
+          c.beginPath();
+          c.arc(pt.x, pt.y, Math.max(3, 9 - i * 0.5), 0, Math.PI * 2);
+          c.fill();
+        }
+        c.restore();
+      }
+
+      // Helper to render ball + trail
+      const drawBallLayer = () => {
+        // Motion / Fire trail
+        ball.trail.forEach((t, idx) => {
+          const a = (t.life / 0.32) * 0.45;
+          c.fillStyle = streak >= 3
+            ? `rgba(255, ${100 + idx * 8}, 20, ${a})`
+            : (isMoneyball ? `rgba(250, 204, 21, ${a})` : `rgba(251, 146, 60, ${a * 0.65})`);
+          c.beginPath(); c.arc(t.x, t.y, t.r * (0.4 + 0.5 * (t.life / 0.32)), 0, Math.PI * 2); c.fill();
+        });
+        const bp = project(ball.x, ball.y, ball.z);
+        const br = Math.max(12, 0.105 * bp.s);
+        drawBall3D(c, bp.x, bp.y, br, ball.rotX, ball.rotZ, streak >= 3, isMoneyball);
+      };
+
+      // Depth-sorted ball vs front rim & net!
+      const ballBehindFrontRim = ball.z >= HOOP_Z - 0.04;
+      if (ballBehindFrontRim) {
+        drawBallLayer();
+        drawNet(c, rimCx, rimCy, rimRx, rimRy, netWave);
+        c.strokeStyle = streak >= 3 ? '#fde047' : '#ff5722';
+        c.lineWidth = 8.5;
+        c.beginPath();
+        c.ellipse(rimCx, rimCy, rimRx, rimRy, 0, 0, Math.PI);
+        c.stroke();
+      } else {
+        drawNet(c, rimCx, rimCy, rimRx, rimRy, netWave);
+        c.strokeStyle = streak >= 3 ? '#fde047' : '#ff5722';
+        c.lineWidth = 8.5;
+        c.beginPath();
+        c.ellipse(rimCx, rimCy, rimRx, rimRy, 0, 0, Math.PI);
+        c.stroke();
+        drawBallLayer();
+      }
+
+      // 7. Particles & Floating Callouts
+      particles.forEach(p => {
+        c.globalAlpha = Math.max(0, p.life / p.maxLife);
+        c.fillStyle = p.col;
+        c.beginPath(); c.arc(p.x, p.y, p.r, 0, Math.PI * 2); c.fill();
+      });
+      c.globalAlpha = 1;
+
+      popups.forEach(p => {
+        const a = Math.min(1, (p.life / p.maxLife) * 1.6);
+        c.save();
+        c.globalAlpha = a;
+        c.font = `900 ${p.size}px system-ui, sans-serif`;
+        c.textAlign = 'center';
+        c.lineWidth = 6;
+        c.strokeStyle = 'rgba(0,0,0,0.8)';
+        c.strokeText(p.text, p.x, p.y);
+        c.fillStyle = p.color;
+        c.fillText(p.text, p.x, p.y);
+        c.restore();
+      });
+
+      // 8. Top Broadcast Scoreboard Overlay
+      c.fillStyle = 'rgba(6, 10, 22, 0.86)';
+      c.strokeStyle = streak >= 3 ? '#f97316' : 'rgba(212,175,55,0.65)';
+      c.lineWidth = 2.5;
+      c.beginPath(); c.roundRect(140, 16, 440, 68, 16); c.fill(); c.stroke();
+
+      c.fillStyle = '#94a3b8'; c.font = '800 13px system-ui, sans-serif'; c.textAlign = 'center';
+      c.fillText('SCORE', 218, 37);
+      c.fillText('SHOT CLOCK', 360, 37);
+      c.fillText('STREAK', 502, 37);
+
+      c.fillStyle = '#fef08a'; c.font = '900 28px system-ui, sans-serif';
+      c.fillText(`${score}/${cfg().goal}`, 218, 70);
+      c.fillStyle = timeLeft <= 10 ? '#f87171' : '#ffffff';
+      c.fillText(Math.max(0, timeLeft).toFixed(1), 360, 70);
+      c.fillStyle = streak >= 3 ? '#fb923c' : '#38bdf8';
+      c.fillText(streak >= 3 ? `🔥${streak}` : `${streak}`, 502, 70);
+
+      // Wind indicator on Hard
+      if (Math.abs(wind) > 0.02) {
+        const dir = wind > 0 ? '→' : '←';
+        c.fillStyle = 'rgba(15,23,42,0.78)';
+        c.beginPath(); c.roundRect(272, 92, 176, 30, 15); c.fill();
+        c.fillStyle = '#7dd3fc'; c.font = '800 15px system-ui, sans-serif';
+        c.fillText(`💨 바람 ${dir} ${(Math.abs(wind) * 10).toFixed(1)}`, 360, 112);
+      }
+
+      // Moneyball badge
+      if (isMoneyball && !ball.flying) {
+        c.fillStyle = 'rgba(250, 204, 21, 0.2)';
+        c.strokeStyle = '#facc15';
+        c.lineWidth = 2;
+        c.beginPath(); c.roundRect(245, H - 64, 230, 38, 19); c.fill(); c.stroke();
+        c.fillStyle = '#fef08a'; c.font = '900 18px system-ui, sans-serif';
+        c.fillText('🌟 MONEYBALL (+2~3점)', W / 2, H - 39);
+      } else if (!running && !ended) {
+        c.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        c.beginPath(); c.roundRect(160, H - 66, 400, 42, 21); c.fill();
+        c.fillStyle = '#fde68a'; c.font = '800 18px system-ui, sans-serif';
+        c.fillText('👆 공을 골대 방향으로 위로 쓱 밀어 슛하세요!', W / 2, H - 39);
+      }
+
+      if (flashAlpha > 0) {
+        c.fillStyle = `rgba(254, 240, 138, ${flashAlpha})`;
+        c.fillRect(0, 0, W, H);
+      }
+      c.restore();
     }
 
     function loop(now) {
-      const dt = Math.min(0.035, (now - lastTime) / 1000);
+      const dt = Math.min(0.04, (now - lastTime) / 1000);
       lastTime = now;
-      if (!root.isConnected) { rafId = null; return; }
-      if (!isPanelVisible(root)) { rafId = requestAnimationFrame(loop); return; }
-
-      const cv = root.querySelector('#bkCanvas');
-      if (!cv) { rafId = requestAnimationFrame(loop); return; }
-      const c = cv.getContext('2d');
-      const W = cv.width, H = cv.height;
-
-      if (running && !ended) {
-        timeLeft = Math.max(0, timeLeft - dt);
-        const tEl = root.querySelector('#bkTime');
-        if (tEl) tEl.textContent = Math.ceil(timeLeft) + '초';
-        if (timeLeft <= 0) finishGame(score >= cfg().goal);
+      if (isPanelVisible(root)) {
+        step(dt);
+        draw();
       }
-
-      if (!ended && cfg().moveSpeed > 0) {
-        hoopY += hoopDir * cfg().moveSpeed * dt;
-        if (hoopY < 165) { hoopY = 165; hoopDir = 1; }
-        if (hoopY > 305) { hoopY = 305; hoopDir = -1; }
-      }
-      if (netSwish > 0) netSwish = Math.max(0, netSwish - dt * 3.5);
-
-      const rimL = hoopX - RIM_W / 2, rimR = hoopX + RIM_W / 2;
-      const boardX = rimR + 10, boardTop = hoopY - 105, boardBot = hoopY + 25;
-
-      if (ball.flying) {
-        const prevY = ball.y;
-        ball.vy += GRAV * dt;
-        ball.x += ball.vx * dt;
-        ball.y += ball.vy * dt;
-        ball.rot += ball.vx * dt * 0.015;
-
-        // Backboard bounce
-        if (ball.x + BALL_R > boardX && ball.x - BALL_R < boardX + 16 && ball.y > boardTop && ball.y < boardBot) {
-          ball.x = boardX - BALL_R;
-          ball.vx = -Math.abs(ball.vx) * 0.72;
-          playTone(320, 0.05, 'square', 0.08);
-        }
-        // Left & right rim edges
-        collideCircle(rimL, hoopY, 7);
-        collideCircle(rimR, hoopY, 7);
-
-        // Score detection: ball center passes downward through rim opening
-        if (!ball.scored && prevY <= hoopY && ball.y > hoopY && ball.x > rimL + 6 && ball.x < rimR - 6 && ball.vy > 0) {
-          ball.scored = true;
-          netSwish = 1;
-          streak++;
-          const pts = ball.touchedRim ? 1 : 2;
-          score += pts;
-          const sEl = root.querySelector('#bkScore');
-          if (sEl) sEl.textContent = `${score} / ${cfg().goal}`;
-          playTone(ball.touchedRim ? 680 : 880, 0.12, 'sine', 0.16);
-          if (!ball.touchedRim) setTimeout(() => playTone(1175, 0.14, 'sine', 0.15), 80);
-          popups.push({
-            x: hoopX, y: hoopY - 30,
-            text: ball.touchedRim ? `+1 GOAL!` : `🔥 SWISH +2!${streak >= 2 ? ` (${streak}연속)` : ''}`,
-            color: ball.touchedRim ? '#45d9a5' : '#f4dc8c', life: 1.2
-          });
-          for (let i = 0; i < 18; i++) {
-            particles.push({ x: hoopX, y: hoopY + 12, vx: (Math.random() - 0.5) * 260, vy: -80 - Math.random() * 180, life: 1, color: i % 2 ? '#f4dc8c' : '#ff6b4a' });
-          }
-          if (score >= cfg().goal && activeMission && activeMission.g === 'basketball') {
-            finishGame(true);
-          }
-        }
-
-        // Floor / out of bounds -> reset ball
-        if (ball.y > H + 50 || ball.x > W + 70 || ball.x < -70) {
-          if (!ball.scored) streak = 0;
-          if (!ended) spawnBall();
-        }
-      }
-
-      // --- DRAW ARENA ---
-      const bg = c.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, '#0a1024'); bg.addColorStop(0.75, '#131d3a'); bg.addColorStop(1, '#261a12');
-      c.fillStyle = bg; c.fillRect(0, 0, W, H);
-
-      // Arena spotlights
-      const spot = c.createRadialGradient(hoopX, 70, 10, hoopX, 220, 320);
-      spot.addColorStop(0, 'rgba(244,220,140,0.18)'); spot.addColorStop(1, 'rgba(244,220,140,0)');
-      c.fillStyle = spot; c.fillRect(0, 0, W, H);
-
-      // Hardwood court floor
-      c.fillStyle = '#382213'; c.fillRect(0, H - 72, W, 72);
-      c.strokeStyle = '#d4af37'; c.lineWidth = 3;
-      c.beginPath(); c.moveTo(0, H - 72); c.lineTo(W, H - 72); c.stroke();
-
-      // Support pole
-      c.fillStyle = '#25314d'; c.fillRect(boardX + 14, hoopY - 10, 60, 16);
-      c.fillRect(boardX + 58, hoopY - 10, 22, H - hoopY);
-
-      // Backboard
-      c.fillStyle = 'rgba(225, 240, 255, 0.16)';
-      c.strokeStyle = '#e2e8f0'; c.lineWidth = 4;
-      c.beginPath(); c.roundRect(boardX, boardTop, 14, boardBot - boardTop, 4); c.fill(); c.stroke();
-      c.fillStyle = '#ff4d6d'; c.fillRect(boardX, hoopY - 46, 5, 36);
-
-      // Net (animated swish)
-      c.strokeStyle = 'rgba(255,255,255,0.82)'; c.lineWidth = 2.6;
-      const sway = Math.sin(netSwish * Math.PI * 3) * 14 * netSwish;
-      for (let i = 0; i <= 5; i++) {
-        const tx = rimL + (RIM_W * i) / 5;
-        const bx = rimL + 16 + ((RIM_W - 32) * i) / 5 + sway;
-        c.beginPath(); c.moveTo(tx, hoopY + 4); c.lineTo(bx, hoopY + 66); c.stroke();
-      }
-      for (let r = 1; r <= 3; r++) {
-        const py = hoopY + r * 18;
-        const inset = r * 4.5;
-        c.beginPath(); c.moveTo(rimL + inset + sway * (r / 4), py); c.lineTo(rimR - inset + sway * (r / 4), py); c.stroke();
-      }
-
-      // Trajectory preview dots while aiming
-      if (drag && !ball.flying && !ended) {
-        const { vx, vy } = computeLaunch(drag);
-        for (let t = 0.06; t <= 0.78; t += 0.06) {
-          const px = ball.x + vx * t;
-          const py = ball.y + vy * t + 0.5 * GRAV * t * t;
-          c.fillStyle = `rgba(244, 220, 140, ${Math.max(0.15, 0.9 - t)})`;
-          c.beginPath(); c.arc(px, py, 5.5 - t * 3, 0, Math.PI * 2); c.fill();
-        }
-        // Pull-back sling line
-        c.strokeStyle = 'rgba(255, 107, 74, 0.55)'; c.lineWidth = 3; c.setLineDash([6, 6]);
-        c.beginPath(); c.moveTo(ball.x, ball.y); c.lineTo(ball.x - (drag.startX - drag.curX) * 0.55, ball.y - (drag.startY - drag.curY) * 0.55); c.stroke();
-        c.setLineDash([]);
-      }
-
-      // Basketball
-      c.save();
-      c.translate(ball.x, ball.y); c.rotate(ball.rot);
-      const bgBall = c.createRadialGradient(-8, -8, 4, 0, 0, BALL_R);
-      bgBall.addColorStop(0, '#ff9f43'); bgBall.addColorStop(0.7, '#e65c1c'); bgBall.addColorStop(1, '#8c2d08');
-      c.fillStyle = bgBall;
-      c.beginPath(); c.arc(0, 0, BALL_R, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = '#3b1506'; c.lineWidth = 2.4;
-      c.beginPath(); c.arc(0, 0, BALL_R, 0, Math.PI * 2); c.stroke();
-      c.beginPath(); c.moveTo(-BALL_R, 0); c.lineTo(BALL_R, 0); c.stroke();
-      c.beginPath(); c.moveTo(0, -BALL_R); c.lineTo(0, BALL_R); c.stroke();
-      c.beginPath(); c.arc(-BALL_R * 0.72, 0, BALL_R * 0.62, -1.1, 1.1); c.stroke();
-      c.beginPath(); c.arc(BALL_R * 0.72, 0, BALL_R * 0.62, Math.PI - 1.1, Math.PI + 1.1); c.stroke();
-      c.restore();
-
-      // Front Rim (drawn over ball)
-      c.strokeStyle = '#ff4d2e'; c.lineWidth = 9; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(rimL, hoopY); c.lineTo(rimR, hoopY); c.stroke();
-
-      // Particles & popups
-      particles = particles.filter(p => p.life > 0);
-      particles.forEach(p => {
-        p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; p.life -= dt * 1.9;
-        c.globalAlpha = Math.max(0, p.life); c.fillStyle = p.color;
-        c.beginPath(); c.arc(p.x, p.y, 4.5, 0, Math.PI * 2); c.fill();
-      });
-      c.globalAlpha = 1;
-
-      popups = popups.filter(p => p.life > 0);
-      popups.forEach(p => {
-        p.y -= dt * 55; p.life -= dt;
-        c.globalAlpha = Math.min(1, p.life);
-        c.fillStyle = p.color; c.font = '900 30px sans-serif'; c.textAlign = 'center';
-        c.fillText(p.text, p.x, p.y);
-      });
-      c.globalAlpha = 1;
-
-      if (!running && !ended) {
-        c.fillStyle = 'rgba(244,220,140,0.85)'; c.font = '800 22px sans-serif'; c.textAlign = 'center';
-        c.fillText('👆 화면을 뒤로 당겼다가 놓아서 슛!', W / 2, H - 24);
-      }
-
       rafId = requestAnimationFrame(loop);
     }
 
@@ -452,20 +939,19 @@
       root.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           ${lvlUi}
-          <div style="display:flex; gap:12px; font-size:14px; font-weight:900; color:var(--gold-light);">
-            <span>🏀 <span id="bkScore">${score} / ${cfg().goal}</span></span>
-            <span>⏱ <span id="bkTime">${Math.ceil(timeLeft)}초</span></span>
+          <div style="display:flex; gap:10px; font-size:13.5px; font-weight:900; color:var(--gold-light);">
+            <span id="bkScore">${score} / ${cfg().goal}점</span>
+            <span id="bkTime">⏱️ ${cfg().time}.0s</span>
+            <span id="bkStreak" style="color:#7dd3fc;">🏆 최고 ${gameRecords.basketBest}점</span>
           </div>
-        </div>
-        <div style="font-size:12.5px; color:var(--muted); margin-bottom:8px; text-align:center;">
-          새총처럼 <strong>뒤로 당겨서 조준</strong>하고 놓으세요! 림에 안 닿고 넣으면 <strong style="color:#f4dc8c;">SWISH +2점</strong>!
         </div>
         <div style="display:flex; flex-direction:column; align-items:center;">
-          <canvas id="bkCanvas" width="640" height="640" style="width:100%; max-width:366px; height:auto; border-radius:14px; border:1.5px solid var(--border-strong); touch-action:none; cursor:grab; box-shadow:0 12px 28px rgba(0,0,0,0.55);"></canvas>
-          <div style="display:flex; gap:8px; margin-top:10px;">
-            <button class="btn btn-sm" id="bkRestartBtn">🔄 다시 시작</button>
+          <canvas id="bkCanvas" width="720" height="820" style="width:100%; max-width:400px; height:auto; border-radius:16px; border:1.5px solid var(--border-strong); touch-action:none; cursor:grab; box-shadow:0 16px 36px rgba(0,0,0,0.65);"></canvas>
+          <div style="display:flex; justify-content:space-between; align-items:center; width:100%; max-width:400px; margin-top:8px;">
+            <span style="font-size:12px; color:var(--muted);">👆 위로 스와이프 슛 · 3연속 시 🔥 ON FIRE</span>
+            <button class="btn btn-sm" id="bkRestartBtn">다시 시작</button>
           </div>
-          <div id="bkResult" style="width:100%; max-width:366px;"></div>
+          <div id="bkResult" style="width:100%; max-width:400px;"></div>
         </div>
       `;
 
@@ -479,23 +965,25 @@
         e.preventDefault();
         if (!running) running = true;
         const p = ptOf(e);
-        drag = { startX: p.x, startY: p.y, curX: p.x, curY: p.y };
+        swipe = { startX: p.x, startY: p.y, curX: p.x, curY: p.y, t0: performance.now() };
         cv.setPointerCapture(e.pointerId);
       });
       cv.addEventListener('pointermove', e => {
-        if (!drag) return;
+        if (!swipe) return;
         e.preventDefault();
         const p = ptOf(e);
-        drag.curX = p.x; drag.curY = p.y;
+        swipe.curX = p.x; swipe.curY = p.y;
       });
       const releaseShot = () => {
-        if (!drag) return;
-        const { vx, vy } = computeLaunch(drag);
-        drag = null;
-        if (Math.hypot(vx, vy) > 180) {
-          ball.vx = vx; ball.vy = vy; ball.flying = true;
-          playTone(390, 0.08, 'triangle', 0.13);
+        if (!swipe) return;
+        const dy = swipe.startY - swipe.curY;
+        if (dy > 32) {
+          const { vx, vy, vz } = computeShotVel(swipe);
+          ball.vx = vx; ball.vy = vy; ball.vz = vz;
+          ball.flying = true;
+          playTone(340, 0.08, 'triangle', 0.13);
         }
+        swipe = null;
       };
       cv.addEventListener('pointerup', releaseShot);
       cv.addEventListener('pointercancel', releaseShot);
@@ -1147,52 +1635,104 @@
   }
 
   // =========================================================================
-  // GAME 4: 🏎️ 터보 자동차 레이싱 (4차선 네온 하이웨이 · 니트로 부스트 · 3실드)
+  // GAME 4: 🏎️ NEON HORIZON 3D (아웃런/호라이즌 스타일 3D 원근 슈퍼카 레이싱)
   // =========================================================================
   function initRacing(root, lockedDiff = '') {
     const LEVELS = {
-      easy: { name: '초급 (600m)', goal: 600, baseSpd: 360, spawnInt: 0.92 },
-      mid: { name: '중급 (1,000m)', goal: 1000, baseSpd: 440, spawnInt: 0.72 },
-      hard: { name: '데스매치 (1,500m)', goal: 1500, baseSpd: 520, spawnInt: 0.56 }
+      easy: { name: '초급 (600m)', goal: 600, maxSpd: 265, curveAmp: 1.5, spawnRate: 1.05 },
+      mid: { name: '중급 (1,000m)', goal: 1000, maxSpd: 315, curveAmp: 2.3, spawnRate: 0.78 },
+      hard: { name: '데스매치 (1,500m)', goal: 1500, maxSpd: 365, curveAmp: 3.1, spawnRate: 0.56 }
     };
     const isLocked = Boolean(normDiff(lockedDiff));
     let levelKey = normDiff(lockedDiff) || 'easy';
-    const LANES = [140, 235, 330, 425];
-    const RIVAL_COLS = ['#38bdf8', '#45d9a5', '#c084fc', '#fb923c', '#f472b6'];
-    let lane = 1, carX = LANES[1], dist = 0, lives = 3, nitro = 0, invuln = 0;
+
+    const W = 720, H = 820;
+    const HORIZON = 305;
+    const ROAD_SEGS = 92;
+
+    let playerX = 0; // -1.0 (left edge) to +1.0 (right edge)
+    let steerVel = 0, steerInput = 0;
+    let speed = 0, dist = 0, trackPos = 0;
+    let lives = 3, nitroGauge = 45, nitroActive = 0, invuln = 0;
+    let nearMissCombo = 0, camShake = 0, skyOffset = 0;
     let running = false, ended = false, won = false;
-    let roadOff = 0, spawnT = 0, obstacles = [], boosts = [], sparks = [], rafId = null, lastTime = 0;
+    let spawnT = 0, padT = 0;
+    let rivals = [], pads = [], sparks = [], popups = [], speedLines = [];
+    let rafId = null, lastTime = 0;
+    let holdLeft = false, holdRight = false, touchDragX = null;
+
+    const RIVAL_PALETTE = [
+      { body: '#38bdf8', dark: '#0369a1', glow: '#7dd3fc' },
+      { body: '#34d399', dark: '#047857', glow: '#6ee7b7' },
+      { body: '#c084fc', dark: '#6b21a8', glow: '#e9d5ff' },
+      { body: '#fb923c', dark: '#c2410c', glow: '#fed7aa' },
+      { body: '#f472b6', dark: '#be185d', glow: '#fbcfe8' }
+    ];
 
     function cfg() { return LEVELS[levelKey]; }
 
-    function resetGame(key) {
-      if (key) levelKey = key;
-      lane = 1; carX = LANES[1]; dist = 0; lives = 3; nitro = 0; invuln = 0;
-      running = false; ended = false; won = false;
-      obstacles = []; boosts = []; sparks = []; spawnT = 0;
-      renderShell();
-      if (!rafId) { lastTime = performance.now(); rafId = requestAnimationFrame(loop); }
+    // Procedural curving & rolling hills track based on world distance
+    function getTrackCurve(zWorld) {
+      const amp = cfg().curveAmp;
+      return (Math.sin(zWorld * 0.011) * 0.65 + Math.sin(zWorld * 0.027 + 1.4) * 0.35) * amp;
+    }
+    function getTrackHill(zWorld) {
+      return Math.sin(zWorld * 0.018) * 18 + Math.cos(zWorld * 0.039) * 9;
     }
 
-    function moveLane(dir) {
-      if (ended) return;
+    function activateNitro() {
+      if (ended || nitroActive > 0 || nitroGauge < 30) return;
       if (!running) running = true;
-      const next = Math.max(0, Math.min(3, lane + dir));
-      if (next !== lane) { lane = next; playTone(dir < 0 ? 480 : 540, 0.04, 'triangle', 0.09); }
+      nitroActive = 2.4 + (nitroGauge / 100) * 1.4;
+      nitroGauge = 0;
+      camShake = 9;
+      playTone(260, 0.09, 'sawtooth', 0.14);
+      setTimeout(() => playTone(520, 0.14, 'triangle', 0.14), 70);
+      setTimeout(() => playTone(780, 0.22, 'sine', 0.15), 140);
+      addPopup('🔥 HYPER NITRO!!', W / 2, H * 0.44, '#38bdf8', 42);
+    }
+
+    function addPopup(text, x, y, color, size = 32) {
+      popups.push({ text, x, y, color, size, life: 1.05, maxLife: 1.05 });
+    }
+
+    function spawnSparks(x, y, color, count = 14) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 140 + Math.random() * 280;
+        sparks.push({
+          x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 70,
+          life: 0.35 + Math.random() * 0.35, maxLife: 0.7, col: color, r: 2.5 + Math.random() * 4
+        });
+      }
+    }
+
+    function resetGame(key) {
+      if (key) levelKey = key;
+      playerX = 0; steerVel = 0; steerInput = 0;
+      speed = 0; dist = 0; trackPos = 0;
+      lives = 3; nitroGauge = 50; nitroActive = 0; invuln = 0;
+      nearMissCombo = 0; camShake = 0; skyOffset = 0;
+      running = false; ended = false; won = false;
+      spawnT = 0.5; padT = 1.6;
+      rivals = []; pads = []; sparks = []; popups = []; speedLines = [];
+      holdLeft = false; holdRight = false; touchDragX = null;
+      renderShell();
+      if (!rafId) { lastTime = performance.now(); rafId = requestAnimationFrame(loop); }
     }
 
     function finishRace(isWin) {
       ended = true; running = false; won = isWin;
       if (Math.floor(dist) > gameRecords.racingBest) { gameRecords.racingBest = Math.floor(dist); saveRecords(); }
-      if (isWin) playWinFanfare(); else playTone(150, 0.28, 'sawtooth', 0.14);
+      if (isWin) playWinFanfare(); else playTone(145, 0.3, 'sawtooth', 0.14);
       const box = root.querySelector('#rcResult');
       if (box) {
         box.innerHTML = `
           <div style="text-align:center; padding:14px; background:${isWin ? 'var(--gold-dim)' : 'rgba(217,72,88,0.16)'}; border:1px solid ${isWin ? 'var(--border-strong)' : 'rgba(217,72,88,0.45)'}; border-radius:12px; margin-top:12px;">
             <div style="font-size:17px; font-weight:900; color:${isWin ? 'var(--gold-light)' : '#ff9ca7'};">
-              ${isWin ? `🏁 ${cfg().goal}m 완주 성공! 체커기 통과!` : `💥 엔진 정지! (${Math.floor(dist)}m / ${cfg().goal}m)`}
+              ${isWin ? `🏁 ${cfg().goal}m 체커기 통과! 레전드 드라이버!` : `💥 엔진 정지! (${Math.floor(dist)}m / ${cfg().goal}m)`}
             </div>
-            ${isWin ? buildAwardBar(`터보 레이싱 ${cfg().name} 완주`) : ''}
+            ${isWin ? buildAwardBar(`네온 호라이즌 3D ${cfg().name} 완주`) : ''}
             <button class="btn btn-primary btn-sm" id="rcRetry" style="margin-top:10px;">다시 달리기</button>
           </div>
         `;
@@ -1201,143 +1741,600 @@
       }
     }
 
-    function drawRaceCar(c, x, y, col, isPlayer) {
-      c.save(); c.translate(x, y);
-      if (isPlayer && invuln > 0 && Math.floor(invuln * 14) % 2 === 0) c.globalAlpha = 0.4;
-      // Shadow
-      c.fillStyle = 'rgba(0,0,0,0.45)';
-      c.beginPath(); c.roundRect(-27, -42, 54, 92, 14); c.fill();
-      // Tires
+    function updateHud() {
+      const lEl = root.querySelector('#rcLives');
+      const dEl = root.querySelector('#rcDist');
+      const nBtn = root.querySelector('#rcNitroBtn');
+      if (lEl) lEl.textContent = lives > 0 ? '🛡️'.repeat(lives) : '💥';
+      if (dEl) dEl.textContent = `${Math.floor(dist)} / ${cfg().goal}m`;
+      if (nBtn) {
+        const ready = nitroGauge >= 30 && nitroActive <= 0;
+        nBtn.disabled = !ready && nitroActive <= 0;
+        nBtn.style.opacity = (ready || nitroActive > 0) ? '1' : '0.45';
+        nBtn.textContent = nitroActive > 0
+          ? `🔥 NITRO ON! (${nitroActive.toFixed(1)}s)`
+          : (ready ? `⚡ NITRO 발사! (${Math.floor(nitroGauge)}%)` : `⚡ NITRO 충전 ${Math.floor(nitroGauge)}%`);
+      }
+    }
+
+    function step(dt) {
+      if (ended) return;
+      if (camShake > 0) camShake = Math.max(0, camShake - dt * 26);
+
+      if (running) {
+        const targetMax = nitroActive > 0 ? cfg().maxSpd * 1.38 : cfg().maxSpd;
+        const accel = nitroActive > 0 ? 340 : 145;
+        speed += (targetMax - speed) * Math.min(1, dt * (nitroActive > 0 ? 4.2 : 1.7));
+        if (speed < targetMax) speed = Math.min(targetMax, speed + accel * dt * 0.35);
+
+        // Steering input (buttons + keyboard + drag)
+        const dir = (holdRight ? 1 : 0) - (holdLeft ? 1 : 0);
+        if (dir !== 0) steerInput = dir;
+        else if (touchDragX === null) steerInput = 0;
+
+        // Centrifugal push on curves
+        const curCurve = getTrackCurve(trackPos);
+        const centrifugal = -curCurve * (speed / 340) * 0.24;
+        steerVel += (steerInput * 2.55 - steerVel) * Math.min(1, dt * 11);
+        playerX += (steerVel + centrifugal) * dt;
+        playerX = Math.max(-1.05, Math.min(1.05, playerX));
+
+        // Slight slowdown if riding on rumble shoulder
+        if (Math.abs(playerX) > 0.92 && nitroActive <= 0) {
+          speed = Math.max(120, speed - 160 * dt);
+          if (Math.random() < 0.5) spawnSparks(W / 2 + playerX * 190, H - 110, '#fbbf24', 2);
+        }
+
+        // Drift sparks when cornering hard
+        if (Math.abs(steerVel) > 1.35 && speed > 180 && Math.random() < 0.55) {
+          spawnSparks(W / 2 + playerX * 185 - Math.sign(steerVel) * 42, H - 105, '#fde047', 2);
+        }
+
+        // Advance world
+        const metersDt = (speed / 3.6) * dt * 0.62;
+        dist += metersDt;
+        trackPos += (speed / 12) * dt;
+        skyOffset -= curCurve * (speed / 280) * dt * 42;
+
+        if (nitroActive > 0) {
+          nitroActive = Math.max(0, nitroActive - dt);
+          // Hyper speed lines
+          if (Math.random() < 0.85) {
+            const ang = Math.random() * Math.PI * 2;
+            speedLines.push({ ang, dist: 60 + Math.random() * 140, len: 55 + Math.random() * 90, life: 0.22 });
+          }
+        } else {
+          nitroGauge = Math.min(100, nitroGauge + dt * 5.5);
+        }
+        if (invuln > 0) invuln = Math.max(0, invuln - dt);
+
+        if (dist >= cfg().goal) {
+          dist = cfg().goal;
+          updateHud();
+          finishRace(true);
+          return;
+        }
+
+        // Spawn rival supercars
+        spawnT -= dt;
+        if (spawnT <= 0) {
+          spawnT = cfg().spawnRate * (0.72 + Math.random() * 0.56);
+          const lanes = [-0.66, -0.22, 0.22, 0.66];
+          const laneX = lanes[Math.floor(Math.random() * lanes.length)];
+          const pal = RIVAL_PALETTE[Math.floor(Math.random() * RIVAL_PALETTE.length)];
+          rivals.push({
+            x: laneX,
+            z: 1.0, // 1.0 = horizon, 0.0 = player bumper
+            spd: cfg().maxSpd * (0.45 + Math.random() * 0.22),
+            pal,
+            passed: false,
+            smashed: false,
+            flyVx: 0, flyVy: 0, flyRot: 0
+          });
+        }
+
+        // Spawn glowing road boost pads
+        padT -= dt;
+        if (padT <= 0) {
+          padT = 2.6 + Math.random() * 2.1;
+          const lanes = [-0.62, -0.2, 0.2, 0.62];
+          pads.push({ x: lanes[Math.floor(Math.random() * lanes.length)], z: 1.0, taken: false });
+        }
+
+        // Move rivals & check near-miss / collision
+        for (const r of rivals) {
+          if (r.smashed) {
+            r.x += r.flyVx * dt;
+            r.z += r.flyVy * dt;
+            r.flyRot += dt * 11;
+            continue;
+          }
+          const relSpd = Math.max(40, speed - r.spd);
+          r.z -= (relSpd / 520) * dt;
+
+          // Collision zone at player bumper (z in [0.02, 0.12])
+          if (r.z < 0.12 && r.z > 0.01) {
+            const dx = Math.abs(r.x - playerX);
+            if (dx < 0.30) {
+              if (nitroActive > 0) {
+                // SMASH rival car flying!
+                r.smashed = true;
+                r.flyVx = (r.x >= playerX ? 1 : -1) * 3.8;
+                r.flyVy = 1.6;
+                camShake = 8;
+                playTone(620, 0.08, 'square', 0.13);
+                spawnSparks(W / 2 + r.x * 190, H - 165, '#38bdf8', 20);
+                addPopup('💥 SMASH! +15m', W / 2, H * 0.48, '#7dd3fc', 34);
+                dist = Math.min(cfg().goal, dist + 15);
+              } else if (invuln <= 0) {
+                // Player hit!
+                lives -= 1;
+                invuln = 1.5;
+                nearMissCombo = 0;
+                speed *= 0.55;
+                camShake = 14;
+                r.z = -0.3;
+                playTone(135, 0.22, 'sawtooth', 0.16);
+                spawnSparks(W / 2 + playerX * 190, H - 150, '#fb7185', 24);
+                addPopup('💥 CRASH!', W / 2, H * 0.52, '#fda4af', 38);
+                if (lives <= 0) {
+                  updateHud();
+                  finishRace(false);
+                  return;
+                }
+              }
+            } else if (!r.passed && dx < 0.54 && r.z < 0.06) {
+              // NEAR MISS BONUS!
+              r.passed = true;
+              nearMissCombo += 1;
+              const gain = Math.min(34, 16 + nearMissCombo * 4);
+              nitroGauge = Math.min(100, nitroGauge + gain);
+              playTone(680 + nearMissCombo * 60, 0.07, 'sine', 0.12);
+              addPopup(`⚡ NEAR MISS x${nearMissCombo}! +${gain}%`, W / 2, H * 0.42, '#fde047', 30);
+            }
+          }
+        }
+        rivals = rivals.filter(r => r.z > -0.25 && r.z < 1.8 && Math.abs(r.x) < 3.5);
+
+        // Move boost pads
+        for (const p of pads) {
+          p.z -= (speed / 440) * dt;
+          if (!p.taken && p.z < 0.11 && p.z > 0.01 && Math.abs(p.x - playerX) < 0.34) {
+            p.taken = true;
+            nitroGauge = Math.min(100, nitroGauge + 38);
+            speed = Math.min(cfg().maxSpd * 1.25, speed + 55);
+            playTone(840, 0.09, 'triangle', 0.14);
+            spawnSparks(W / 2 + playerX * 185, H - 135, '#38bdf8', 16);
+            addPopup('⚡ TURBO CHARGE +38%', W / 2, H * 0.48, '#38bdf8', 30);
+          }
+        }
+        pads = pads.filter(p => p.z > -0.15 && !p.taken);
+      }
+
+      sparks.forEach(s => { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 420 * dt; s.life -= dt; });
+      sparks = sparks.filter(s => s.life > 0);
+      popups.forEach(p => { p.y -= 55 * dt; p.life -= dt; });
+      popups = popups.filter(p => p.life > 0);
+      speedLines.forEach(l => { l.dist += 950 * dt; l.life -= dt; });
+      speedLines = speedLines.filter(l => l.life > 0);
+
+      updateHud();
+    }
+
+    function drawSupercarRear(c, cx, cy, scale, pal, tilt, isPlayer) {
+      c.save();
+      c.translate(cx, cy);
+      c.scale(scale, scale);
+      c.rotate(tilt);
+      if (isPlayer && invuln > 0 && Math.floor(invuln * 14) % 2 === 0) c.globalAlpha = 0.45;
+
+      // Ground ambient shadow
+      c.fillStyle = 'rgba(0,0,0,0.62)';
+      c.beginPath(); c.ellipse(0, 34, 86, 20, 0, 0, Math.PI * 2); c.fill();
+
+      // Rear wide tires
       c.fillStyle = '#090d16';
-      [[-29, -32], [21, -32], [-29, 18], [21, 18]].forEach(([tx, ty]) => c.fillRect(tx, ty, 8, 20));
-      // Body
-      const g = c.createLinearGradient(-24, -44, 24, 44);
-      g.addColorStop(0, col); g.addColorStop(1, isPlayer ? '#9e1925' : '#1e293b');
-      c.fillStyle = g;
-      c.beginPath(); c.roundRect(-24, -44, 48, 88, 14); c.fill();
-      c.strokeStyle = isPlayer ? '#ffd166' : 'rgba(255,255,255,0.35)'; c.lineWidth = 2.2; c.stroke();
-      // Windshield
-      c.fillStyle = 'rgba(10,18,34,0.82)';
-      c.beginPath(); c.roundRect(-16, -20, 32, 22, 6); c.fill();
-      // Nitro flames
-      if (isPlayer && (nitro > 0 || running)) {
-        const fl = nitro > 0 ? 34 + Math.random() * 16 : 12 + Math.random() * 6;
-        c.fillStyle = nitro > 0 ? '#38bdf8' : '#fb923c';
-        c.beginPath(); c.moveTo(-10, 44); c.lineTo(0, 44 + fl); c.lineTo(10, 44); c.closePath(); c.fill();
+      c.beginPath(); c.roundRect(-78, -2, 26, 40, 6); c.fill();
+      c.beginPath(); c.roundRect(52, -2, 26, 40, 6); c.fill();
+
+      // Lower diffuser + twin exhaust pipes
+      c.fillStyle = '#111827';
+      c.beginPath(); c.roundRect(-64, 14, 128, 22, 8); c.fill();
+      c.fillStyle = '#475569';
+      c.beginPath(); c.arc(-28, 27, 7, 0, Math.PI * 2); c.arc(28, 27, 7, 0, Math.PI * 2); c.fill();
+
+      // Exhaust flames on player
+      if (isPlayer && running) {
+        const flH = nitroActive > 0 ? (34 + Math.random() * 24) : (speed > 200 ? 10 + Math.random() * 8 : 0);
+        if (flH > 0) {
+          [-28, 28].forEach(ex => {
+            const fg = c.createLinearGradient(ex, 28, ex, 28 + flH);
+            fg.addColorStop(0, '#ffffff');
+            fg.addColorStop(0.35, nitroActive > 0 ? '#38bdf8' : '#fbbf24');
+            fg.addColorStop(1, 'rgba(56,189,248,0)');
+            c.fillStyle = fg;
+            c.beginPath();
+            c.moveTo(ex - 8, 28); c.lineTo(ex + 8, 28); c.lineTo(ex, 28 + flH);
+            c.closePath(); c.fill();
+          });
+        }
+      }
+
+      // Sculpted lower widebody chassis
+      const bodyGrad = c.createLinearGradient(0, -34, 0, 24);
+      bodyGrad.addColorStop(0, pal.body);
+      bodyGrad.addColorStop(1, pal.dark);
+      c.fillStyle = bodyGrad;
+      c.beginPath();
+      c.moveTo(-74, 16); c.lineTo(-68, -12); c.lineTo(-46, -24);
+      c.lineTo(46, -24); c.lineTo(68, -12); c.lineTo(74, 16);
+      c.closePath(); c.fill();
+
+      // Cabin greenhouse & glossy rear windshield
+      c.fillStyle = '#0f172a';
+      c.beginPath();
+      c.moveTo(-48, -22); c.lineTo(-34, -48); c.lineTo(34, -48); c.lineTo(48, -22);
+      c.closePath(); c.fill();
+      // Windshield reflection
+      const wRef = c.createLinearGradient(-30, -48, 25, -22);
+      wRef.addColorStop(0, 'rgba(255,255,255,0.34)');
+      wRef.addColorStop(0.5, 'rgba(56,189,248,0.12)');
+      wRef.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = wRef;
+      c.beginPath();
+      c.moveTo(-40, -24); c.lineTo(-29, -45); c.lineTo(14, -45); c.lineTo(4, -24);
+      c.closePath(); c.fill();
+
+      // Racing carbon spoiler wing
+      c.fillStyle = '#090d16';
+      c.fillRect(-44, -30, 7, 14);
+      c.fillRect(37, -30, 7, 14);
+      c.fillStyle = '#1e293b';
+      c.beginPath(); c.roundRect(-72, -37, 144, 10, 4); c.fill();
+      c.fillStyle = pal.glow;
+      c.fillRect(-68, -36, 136, 2.5);
+
+      // Iconic LED Cyber Tail-Light Strip
+      c.save();
+      c.shadowColor = isPlayer ? '#ff2a5f' : '#f43f5e';
+      c.shadowBlur = 14;
+      c.fillStyle = isPlayer ? '#ff2a5f' : '#fb7185';
+      c.beginPath(); c.roundRect(-62, -6, 38, 10, 4); c.fill();
+      c.beginPath(); c.roundRect(24, -6, 38, 10, 4); c.fill();
+      c.fillStyle = '#fff1f2';
+      c.fillRect(-56, -3, 26, 3.5);
+      c.fillRect(30, -3, 26, 3.5);
+      c.restore();
+
+      // License plate / rear badge
+      c.fillStyle = '#020617';
+      c.fillRect(-16, -2, 32, 12);
+      c.fillStyle = '#fde047';
+      c.font = '900 8px system-ui, sans-serif';
+      c.textAlign = 'center';
+      c.fillText(isPlayer ? 'APPA' : 'GT', 0, 7);
+
+      c.restore();
+    }
+
+    function drawPalmOrPost(c, x, y, scale, side, isArch) {
+      if (scale < 0.04) return;
+      c.save();
+      c.translate(x, y);
+      c.scale(scale, scale);
+      if (isArch) {
+        // Neon highway light post
+        c.fillStyle = '#1e293b';
+        c.fillRect(-6, -180, 12, 180);
+        c.fillStyle = '#38bdf8';
+        c.shadowColor = '#38bdf8'; c.shadowBlur = 14;
+        c.fillRect(side < 0 ? -4 : -48, -180, 52, 9);
+      } else {
+        // Stylized OutRun Neon Palm Tree
+        c.strokeStyle = '#1e1b4b';
+        c.lineWidth = 14;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.quadraticCurveTo(side * 12, -90, side * 26, -175);
+        c.stroke();
+
+        const tx = side * 26, ty = -175;
+        const fronds = [-2.5, -1.9, -1.2, -0.4, 0.3, 0.9];
+        c.strokeStyle = '#c026d3';
+        c.lineWidth = 8;
+        fronds.forEach(a => {
+          c.beginPath();
+          c.moveTo(tx, ty);
+          c.quadraticCurveTo(tx + Math.cos(a) * 42, ty + Math.sin(a) * 32 - 14, tx + Math.cos(a) * 76, ty + Math.sin(a) * 48 + 26);
+          c.stroke();
+        });
       }
       c.restore();
     }
 
-    function loop(now) {
-      const dt = Math.min(0.035, (now - lastTime) / 1000);
-      lastTime = now;
-      if (!root.isConnected) { rafId = null; return; }
-      if (!isPanelVisible(root)) { rafId = requestAnimationFrame(loop); return; }
-
+    function draw() {
       const cv = root.querySelector('#rcCanvas');
-      if (!cv) { rafId = requestAnimationFrame(loop); return; }
+      if (!cv) return;
       const c = cv.getContext('2d');
-      const W = cv.width, H = cv.height;
-
-      carX += (LANES[lane] - carX) * Math.min(1, dt * 16);
-      if (invuln > 0) invuln = Math.max(0, invuln - dt);
-      if (nitro > 0) nitro = Math.max(0, nitro - dt);
-
-      const spd = running && !ended ? (cfg().baseSpd + (dist / cfg().goal) * 140) * (nitro > 0 ? 1.55 : 1) : 0;
-      if (running && !ended) {
-        dist += spd * dt * 0.14;
-        roadOff = (roadOff + spd * dt) % 64;
-        spawnT += dt;
-        if (spawnT >= cfg().spawnInt) {
-          spawnT = 0;
-          const pick = Math.floor(Math.random() * 4);
-          obstacles.push({ lane: pick, x: LANES[pick], y: -60, spd: spd * (0.42 + Math.random() * 0.2), col: RIVAL_COLS[Math.floor(Math.random() * RIVAL_COLS.length)] });
-          if (Math.random() < 0.22) {
-            const bLane = (pick + 1 + Math.floor(Math.random() * 3)) % 4;
-            boosts.push({ x: LANES[bLane], y: -120 });
-          }
-        }
-
-        obstacles.forEach(o => { o.y += (spd - o.spd * 0.55) * dt; });
-        obstacles = obstacles.filter(o => o.y < H + 80);
-        boosts.forEach(b => { b.y += spd * dt; });
-        boosts = boosts.filter(b => b.y < H + 50);
-
-        // Nitro pickup
-        for (let i = boosts.length - 1; i >= 0; i--) {
-          if (Math.hypot(boosts[i].x - carX, boosts[i].y - 520) < 42) {
-            boosts.splice(i, 1);
-            nitro = 2.6;
-            playTone(880, 0.12, 'sine', 0.14);
-          }
-        }
-        // Crash check
-        if (invuln <= 0 && nitro <= 0) {
-          for (let i = obstacles.length - 1; i >= 0; i--) {
-            if (Math.abs(obstacles[i].x - carX) < 40 && Math.abs(obstacles[i].y - 520) < 76) {
-              obstacles.splice(i, 1);
-              lives--; invuln = 1.4;
-              playTone(160, 0.18, 'sawtooth', 0.15);
-              for (let k = 0; k < 16; k++) sparks.push({ x: carX, y: 500, vx: (Math.random() - 0.5) * 280, vy: (Math.random() - 0.5) * 280, life: 0.7 });
-              if (lives <= 0) finishRace(false);
-              break;
-            }
-          }
-        }
-
-        const dEl = root.querySelector('#rcDist');
-        const lEl = root.querySelector('#rcLives');
-        if (dEl) dEl.textContent = `${Math.min(cfg().goal, Math.floor(dist))} / ${cfg().goal}m`;
-        if (lEl) lEl.textContent = '🛡️'.repeat(Math.max(0, lives)) + '🖤'.repeat(Math.max(0, 3 - lives));
-        if (dist >= cfg().goal) finishRace(true);
+      c.save();
+      if (camShake > 0.2) {
+        c.translate((Math.random() - 0.5) * camShake * 1.5, (Math.random() - 0.5) * camShake * 1.5);
       }
 
-      // --- DRAW NEON HIGHWAY ---
-      c.fillStyle = '#070b15'; c.fillRect(0, 0, W, H);
-      // Road asphalt
-      c.fillStyle = '#121829'; c.fillRect(82, 0, 396, H);
-      // Neon guardrails
-      c.fillStyle = nitro > 0 ? '#38bdf8' : '#d4af37';
-      c.fillRect(76, 0, 6, H); c.fillRect(478, 0, 6, H);
-      // Lane dividers
-      c.strokeStyle = 'rgba(255,255,255,0.28)'; c.lineWidth = 4; c.setLineDash([32, 32]); c.lineDashOffset = -roadOff;
-      [187, 282, 377].forEach(lx => { c.beginPath(); c.moveTo(lx, 0); c.lineTo(lx, H); c.stroke(); });
-      c.setLineDash([]);
+      // 1. Sunset-to-Neon Cyber Sky
+      const sky = c.createLinearGradient(0, 0, 0, HORIZON + 20);
+      sky.addColorStop(0, '#07041c');
+      sky.addColorStop(0.45, '#1e1048');
+      sky.addColorStop(0.78, '#7e22ce');
+      sky.addColorStop(1, '#f97316');
+      c.fillStyle = sky;
+      c.fillRect(0, 0, W, HORIZON + 24);
 
-      // Boost pads
-      boosts.forEach(b => {
-        c.fillStyle = 'rgba(56,189,248,0.25)';
-        c.strokeStyle = '#38bdf8'; c.lineWidth = 3;
-        c.beginPath(); c.arc(b.x, b.y, 22, 0, Math.PI * 2); c.fill(); c.stroke();
-        c.fillStyle = '#fff'; c.font = '900 22px sans-serif'; c.textAlign = 'center';
-        c.fillText('⚡', b.x, b.y + 8);
+      // Stars in upper sky
+      c.fillStyle = 'rgba(255,255,255,0.65)';
+      for (let i = 0; i < 28; i++) {
+        const sx = ((i * 97 + skyOffset * 0.15) % W + W) % W;
+        const sy = 16 + (i * 53) % 135;
+        c.fillRect(sx, sy, 2.2, 2.2);
+      }
+
+      // Glowing Retro-Modern Sunset Sun
+      const sunX = W * 0.5 + ((skyOffset * 0.25) % 140);
+      const sunY = HORIZON - 54;
+      const sunGlow = c.createRadialGradient(sunX, sunY, 12, sunX, sunY, 150);
+      sunGlow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+      sunGlow.addColorStop(0.45, 'rgba(249, 115, 22, 0.55)');
+      sunGlow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      c.fillStyle = sunGlow;
+      c.beginPath(); c.arc(sunX, sunY, 150, 0, Math.PI * 2); c.fill();
+
+      const sunGrad = c.createLinearGradient(sunX, sunY - 76, sunX, sunY + 76);
+      sunGrad.addColorStop(0, '#fef08a');
+      sunGrad.addColorStop(0.55, '#fb923c');
+      sunGrad.addColorStop(1, '#ec4899');
+      c.fillStyle = sunGrad;
+      c.beginPath(); c.arc(sunX, sunY, 74, 0, Math.PI * 2); c.fill();
+      // Sun horizontal scan stripes
+      c.fillStyle = '#4c1d95';
+      for (let sy = sunY + 12; sy < sunY + 74; sy += 13) {
+        c.fillRect(sunX - 78, sy, 156, 3 + (sy - sunY) * 0.05);
+      }
+
+      // Parallax Distant Mountains & Neon City Skyline
+      c.fillStyle = '#140c2e';
+      c.beginPath();
+      c.moveTo(0, HORIZON + 8);
+      for (let x = 0; x <= W; x += 36) {
+        const m = Math.abs(Math.sin((x - skyOffset * 0.45) * 0.008)) * 68 + Math.abs(Math.cos((x - skyOffset * 0.45) * 0.019)) * 28;
+        c.lineTo(x, HORIZON - m + 6);
+      }
+      c.lineTo(W, HORIZON + 8);
+      c.closePath(); c.fill();
+
+      // City silhouette towers
+      c.fillStyle = '#09061a';
+      for (let i = -2; i < 18; i++) {
+        const bx = ((i * 52 + skyOffset * 0.7) % (W + 104) + (W + 104)) % (W + 104) - 52;
+        const bh = 24 + ((i * 37) % 58);
+        c.fillRect(bx, HORIZON - bh + 6, 34, bh);
+        c.fillStyle = i % 2 === 0 ? 'rgba(56,189,248,0.45)' : 'rgba(244,114,182,0.45)';
+        c.fillRect(bx + 6, HORIZON - bh + 14, 6, 6);
+        c.fillRect(bx + 20, HORIZON - bh + 24, 6, 6);
+        c.fillStyle = '#09061a';
+      }
+
+      // 2. 3D Projected Curving & Rolling Road
+      const segs = [];
+      let curveAccum = 0;
+      let dxAccum = 0;
+      const baseSegIdx = Math.floor(trackPos);
+      const frac = trackPos - baseSegIdx;
+
+      for (let i = 0; i <= ROAD_SEGS; i++) {
+        // t = 0 (bottom/near) -> 1 (horizon/far)
+        const depth = (i + (1 - frac)) / ROAD_SEGS;
+        const zInv = 1 / (0.065 + depth * 1.65); // perspective scale
+        const segWorld = trackPos + i * 1.1;
+        const cVal = getTrackCurve(segWorld);
+        curveAccum += cVal * 0.085;
+        dxAccum += curveAccum;
+
+        const hill = getTrackHill(segWorld) * depth * 1.8;
+        const y = HORIZON + (H - HORIZON) * Math.pow(1 - depth, 1.82) - hill;
+        const roadHalfW = (W * 0.46) * Math.pow(1 - depth, 1.55) + 14;
+        const cx = W * 0.5 - playerX * roadHalfW * 0.82 + dxAccum * Math.pow(depth, 1.45) * 4.5;
+        segs.push({ cx, y, hw: roadHalfW, depth, worldIdx: baseSegIdx + i, scale: zInv * 0.085 });
+      }
+
+      // Draw ground + road strips from horizon (far) to bottom (near)
+      for (let i = ROAD_SEGS - 1; i >= 0; i--) {
+        const a = segs[i + 1]; // far
+        const b = segs[i];     // near
+        if (b.y <= a.y) continue;
+        const stripe = Math.floor(b.worldIdx / 3) % 2 === 0;
+
+        // Ground terrain
+        c.fillStyle = stripe ? '#170f30' : '#120b26';
+        c.fillRect(0, a.y, W, b.y - a.y + 1.5);
+
+        // Rumble curbs (red & white neon)
+        const curbA = a.hw * 1.13, curbB = b.hw * 1.13;
+        c.fillStyle = stripe ? '#f43f5e' : '#f8fafc';
+        c.beginPath();
+        c.moveTo(a.cx - curbA, a.y); c.lineTo(a.cx + curbA, a.y);
+        c.lineTo(b.cx + curbB, b.y + 1); c.lineTo(b.cx - curbB, b.y + 1);
+        c.closePath(); c.fill();
+
+        // Asphalt surface
+        c.fillStyle = stripe ? '#1e293b' : '#182234';
+        c.beginPath();
+        c.moveTo(a.cx - a.hw, a.y); c.lineTo(a.cx + a.hw, a.y);
+        c.lineTo(b.cx + b.hw, b.y + 1); c.lineTo(b.cx - b.hw, b.y + 1);
+        c.closePath(); c.fill();
+
+        // Neon cyan edge rails
+        c.strokeStyle = nitroActive > 0 ? '#38bdf8' : 'rgba(56,189,248,0.55)';
+        c.lineWidth = Math.max(1.5, 4 * (1 - b.depth));
+        c.beginPath();
+        c.moveTo(a.cx - a.hw, a.y); c.lineTo(b.cx - b.hw, b.y);
+        c.moveTo(a.cx + a.hw, a.y); c.lineTo(b.cx + b.hw, b.y);
+        c.stroke();
+
+        // 4-lane dashed markers
+        if (stripe) {
+          c.strokeStyle = 'rgba(248, 250, 252, 0.42)';
+          c.lineWidth = Math.max(1, 3.5 * (1 - b.depth));
+          [-0.5, 0, 0.5].forEach(fracL => {
+            c.beginPath();
+            c.moveTo(a.cx + a.hw * fracL, a.y);
+            c.lineTo(b.cx + b.hw * fracL, b.y);
+            c.stroke();
+          });
+        }
+
+        // Roadside palm trees & neon lampposts every 8 segments
+        if (b.worldIdx % 8 === 0) {
+          const propScale = Math.pow(1 - b.depth, 1.45) * 1.15;
+          const isArch = (b.worldIdx % 16 === 0);
+          drawPalmOrPost(c, b.cx - b.hw * 1.38, b.y, propScale, -1, isArch);
+          drawPalmOrPost(c, b.cx + b.hw * 1.38, b.y, propScale, 1, isArch);
+        }
+      }
+
+      // Helper: project a road entity at normalized z in [0, 1] and lane x in [-1, 1]
+      function roadPt(rx, rz) {
+        const idx = Math.max(0, Math.min(ROAD_SEGS - 1, Math.floor(rz * (ROAD_SEGS - 1))));
+        const s = segs[idx];
+        return { x: s.cx + rx * s.hw * 0.88, y: s.y, scale: Math.pow(1 - s.depth, 1.45) };
+      }
+
+      // 3. Draw Boost Pads on road
+      pads.forEach(p => {
+        const pt = roadPt(p.x, p.z);
+        const pw = 66 * pt.scale, ph = 28 * pt.scale;
+        if (pw < 4) return;
+        c.save();
+        c.translate(pt.x, pt.y);
+        c.shadowColor = '#38bdf8'; c.shadowBlur = 16;
+        c.fillStyle = 'rgba(56, 189, 248, 0.72)';
+        c.beginPath();
+        c.moveTo(0, -ph); c.lineTo(pw * 0.6, ph * 0.4); c.lineTo(0, 0); c.lineTo(-pw * 0.6, ph * 0.4);
+        c.closePath(); c.fill();
+        c.restore();
       });
 
-      // Rival cars & Player car
-      obstacles.forEach(o => drawRaceCar(c, o.x, o.y, o.col, false));
-      drawRaceCar(c, carX, 520, '#e63946', true);
+      // 4. Draw Rivals sorted far-to-near
+      const sortedRivals = [...rivals].sort((a, b) => b.z - a.z);
+      sortedRivals.forEach(r => {
+        const pt = roadPt(r.x, Math.max(0, Math.min(1, r.z)));
+        const sc = Math.max(0.08, pt.scale * 1.05);
+        drawSupercarRear(c, pt.x, pt.y - 24 * sc, sc, r.pal, r.smashed ? r.flyRot : 0, false);
+      });
 
-      // Sparks
-      sparks = sparks.filter(s => s.life > 0);
+      // 5. Player Supercar (Hero!)
+      const pPt = roadPt(playerX, 0.05);
+      const bounce = running ? Math.sin(trackPos * 1.8) * 1.8 : 0;
+      const heroPal = nitroActive > 0
+        ? { body: '#38bdf8', dark: '#1d4ed8', glow: '#e0f2fe' }
+        : { body: '#facc15', dark: '#b45309', glow: '#fef08a' };
+      drawSupercarRear(c, W * 0.5 + playerX * 38, H - 122 + bounce, 1.18, heroPal, steerVel * 0.065, true);
+
+      // 6. Hyper Nitro Radial Speed Lines
+      speedLines.forEach(l => {
+        c.save();
+        c.strokeStyle = `rgba(125, 211, 252, ${l.life * 2.8})`;
+        c.lineWidth = 3;
+        const x1 = W / 2 + Math.cos(l.ang) * l.dist;
+        const y1 = HORIZON + 50 + Math.sin(l.ang) * l.dist;
+        const x2 = W / 2 + Math.cos(l.ang) * (l.dist + l.len);
+        const y2 = HORIZON + 50 + Math.sin(l.ang) * (l.dist + l.len);
+        c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+        c.restore();
+      });
+
+      // Sparks & Popups
       sparks.forEach(s => {
-        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 2;
-        c.globalAlpha = Math.max(0, s.life); c.fillStyle = '#f4dc8c';
-        c.beginPath(); c.arc(s.x, s.y, 4, 0, Math.PI * 2); c.fill();
+        c.globalAlpha = Math.max(0, s.life / s.maxLife);
+        c.fillStyle = s.col;
+        c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI * 2); c.fill();
       });
       c.globalAlpha = 1;
 
-      // Progress bar at top
-      const pct = Math.min(1, dist / cfg().goal);
-      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(92, 16, 376, 12);
-      c.fillStyle = nitro > 0 ? '#38bdf8' : '#45d9a5'; c.fillRect(92, 16, 376 * pct, 12);
-      if (nitro > 0) {
-        c.fillStyle = '#38bdf8'; c.font = '900 24px sans-serif'; c.textAlign = 'center';
-        c.fillText('⚡ NITRO 무적 부스트!', W / 2, 62);
-      } else if (!running && !ended) {
-        c.fillStyle = 'rgba(244,220,140,0.92)'; c.font = '900 24px sans-serif'; c.textAlign = 'center';
-        c.fillText('◀ / ▶ 버튼을 눌러 출발하세요!', W / 2, 310);
+      popups.forEach(p => {
+        c.save();
+        c.globalAlpha = Math.min(1, (p.life / p.maxLife) * 1.5);
+        c.font = `900 ${p.size}px system-ui, sans-serif`;
+        c.textAlign = 'center';
+        c.lineWidth = 6; c.strokeStyle = 'rgba(0,0,0,0.85)';
+        c.strokeText(p.text, p.x, p.y);
+        c.fillStyle = p.color;
+        c.fillText(p.text, p.x, p.y);
+        c.restore();
+      });
+
+      // 7. Sleek Digital Racing Cockpit HUD
+      // Top distance progress bar
+      c.fillStyle = 'rgba(6, 10, 24, 0.82)';
+      c.strokeStyle = 'rgba(212,175,55,0.55)';
+      c.lineWidth = 2;
+      c.beginPath(); c.roundRect(24, 16, W - 48, 54, 14); c.fill(); c.stroke();
+
+      const prog = Math.min(1, dist / cfg().goal);
+      c.fillStyle = 'rgba(255,255,255,0.1)';
+      c.beginPath(); c.roundRect(42, 42, W - 156, 14, 7); c.fill();
+      const pg = c.createLinearGradient(42, 0, W - 114, 0);
+      pg.addColorStop(0, '#38bdf8'); pg.addColorStop(0.5, '#c084fc'); pg.addColorStop(1, '#facc15');
+      c.fillStyle = pg;
+      c.beginPath(); c.roundRect(42, 42, Math.max(12, (W - 156) * prog), 14, 7); c.fill();
+
+      c.fillStyle = '#f8fafc'; c.font = '800 14px system-ui, sans-serif'; c.textAlign = 'left';
+      c.fillText(`🏁 ${Math.floor(dist)}m / ${cfg().goal}m`, 44, 35);
+      c.textAlign = 'right';
+      c.fillStyle = '#fde047';
+      c.fillText(`${Math.round(prog * 100)}%`, W - 42, 54);
+
+      // Speedometer & Nitro Gauge (bottom corners)
+      c.fillStyle = 'rgba(6, 10, 24, 0.82)';
+      c.beginPath(); c.roundRect(22, H - 82, 162, 62, 14); c.fill();
+      c.fillStyle = nitroActive > 0 ? '#38bdf8' : '#fef08a';
+      c.font = '900 32px system-ui, sans-serif'; c.textAlign = 'left';
+      c.fillText(`${Math.round(speed)}`, 36, H - 36);
+      c.fillStyle = '#94a3b8'; c.font = '800 13px system-ui, sans-serif';
+      c.fillText('KM/H', 112, H - 38);
+
+      // Nitro Bar (bottom right)
+      c.fillStyle = 'rgba(6, 10, 24, 0.82)';
+      c.beginPath(); c.roundRect(W - 210, H - 82, 188, 62, 14); c.fill();
+      c.fillStyle = nitroActive > 0 ? '#38bdf8' : '#e2e8f0';
+      c.font = '800 13px system-ui, sans-serif'; c.textAlign = 'left';
+      c.fillText(nitroActive > 0 ? '🔥 HYPER NITRO' : '⚡ NITRO GAUGE', W - 194, H - 59);
+      c.fillStyle = 'rgba(255,255,255,0.12)';
+      c.beginPath(); c.roundRect(W - 194, H - 46, 156, 14, 7); c.fill();
+      const nFill = nitroActive > 0 ? (nitroActive / 3.8) : (nitroGauge / 100);
+      c.fillStyle = nitroActive > 0 ? '#38bdf8' : (nitroGauge >= 30 ? '#facc15' : '#64748b');
+      c.beginPath(); c.roundRect(W - 194, H - 46, Math.max(4, 156 * Math.min(1, nFill)), 14, 7); c.fill();
+
+      if (!running && !ended) {
+        c.fillStyle = 'rgba(6, 10, 24, 0.84)';
+        c.strokeStyle = '#38bdf8'; c.lineWidth = 2;
+        c.beginPath(); c.roundRect(120, H * 0.44, W - 240, 86, 18); c.fill(); c.stroke();
+        c.fillStyle = '#ffffff'; c.font = '900 24px system-ui, sans-serif'; c.textAlign = 'center';
+        c.fillText('🏎️ 터치하거나 방향키로 출발!', W / 2, H * 0.44 + 38);
+        c.fillStyle = '#7dd3fc'; c.font = '700 16px system-ui, sans-serif';
+        c.fillText('차 옆을 아슬아슬 스치면 NEAR MISS 니트로 충전!', W / 2, H * 0.44 + 66);
       }
 
+      c.restore();
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.04, (now - lastTime) / 1000);
+      lastTime = now;
+      if (isPanelVisible(root)) {
+        step(dt);
+        draw();
+      }
       rafId = requestAnimationFrame(loop);
     }
 
@@ -1355,32 +2352,60 @@
           </div>
         </div>
         <div style="display:flex; flex-direction:column; align-items:center;">
-          <canvas id="rcCanvas" width="560" height="620" style="width:100%; max-width:356px; height:auto; border-radius:14px; border:1.5px solid var(--border-strong); touch-action:none; box-shadow:0 12px 28px rgba(0,0,0,0.55);"></canvas>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; width:100%; max-width:356px; margin-top:10px;">
-            <button class="btn" id="rcLeft" style="padding:18px 8px; font-size:17px; border:2px solid #56ccf2; color:#9be7ff;">◀ 왼쪽 차선</button>
-            <button class="btn btn-primary" id="rcRight" style="padding:18px 8px; font-size:17px;">오른쪽 차선 ▶</button>
+          <canvas id="rcCanvas" width="720" height="820" style="width:100%; max-width:400px; height:auto; border-radius:16px; border:1.5px solid var(--border-strong); touch-action:none; box-shadow:0 16px 36px rgba(0,0,0,0.65);"></canvas>
+          <div style="display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; width:100%; max-width:400px; margin-top:10px;">
+            <button class="btn" id="rcLeft" style="padding:16px 6px; font-size:16px; border:2px solid #56ccf2; color:#9be7ff; user-select:none; -webkit-user-select:none;">◀ 좌회전</button>
+            <button class="btn btn-primary" id="rcNitroBtn" style="padding:16px 6px; font-size:14px; font-weight:900; user-select:none; -webkit-user-select:none;">⚡ NITRO 발사!</button>
+            <button class="btn" id="rcRight" style="padding:16px 6px; font-size:16px; border:2px solid #56ccf2; color:#9be7ff; user-select:none; -webkit-user-select:none;">우회전 ▶</button>
           </div>
-          <div id="rcResult" style="width:100%; max-width:356px;"></div>
+          <div id="rcResult" style="width:100%; max-width:400px;"></div>
         </div>
       `;
-      root.querySelector('#rcLeft').addEventListener('pointerdown', e => { e.preventDefault(); moveLane(-1); });
-      root.querySelector('#rcRight').addEventListener('pointerdown', e => { e.preventDefault(); moveLane(1); });
+
+      const bindHold = (el, setter) => {
+        el.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          if (!running && !ended) running = true;
+          setter(true);
+        });
+        const release = () => setter(false);
+        el.addEventListener('pointerup', release);
+        el.addEventListener('pointerleave', release);
+        el.addEventListener('pointercancel', release);
+      };
+      bindHold(root.querySelector('#rcLeft'), v => { holdLeft = v; });
+      bindHold(root.querySelector('#rcRight'), v => { holdRight = v; });
+      root.querySelector('#rcNitroBtn').addEventListener('pointerdown', e => { e.preventDefault(); activateNitro(); });
+
+      // Smooth analog steering by dragging anywhere on the canvas!
       const cv = root.querySelector('#rcCanvas');
-      let swipeX = null;
-      cv.addEventListener('pointerdown', e => { swipeX = e.clientX; if (!running && !ended) running = true; });
-      cv.addEventListener('pointerup', e => {
-        if (swipeX === null) return;
-        const dx = e.clientX - swipeX;
-        if (Math.abs(dx) > 22) moveLane(dx > 0 ? 1 : -1);
-        swipeX = null;
+      cv.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        if (!running && !ended) running = true;
+        touchDragX = e.clientX;
+        cv.setPointerCapture(e.pointerId);
       });
+      cv.addEventListener('pointermove', e => {
+        if (touchDragX === null) return;
+        const dx = e.clientX - touchDragX;
+        steerInput = Math.max(-1, Math.min(1, dx / 48));
+      });
+      const endDrag = () => { touchDragX = null; steerInput = 0; };
+      cv.addEventListener('pointerup', endDrag);
+      cv.addEventListener('pointercancel', endDrag);
+
       root.querySelectorAll('[data-rc-lvl]').forEach(b => b.onclick = () => resetGame(b.dataset.rcLvl));
     }
 
     window.addEventListener('keydown', e => {
       if (!isPanelVisible(root)) return;
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') { e.preventDefault(); moveLane(-1); }
-      else if (e.code === 'ArrowRight' || e.code === 'KeyD') { e.preventDefault(); moveLane(1); }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') { e.preventDefault(); if (!running && !ended) running = true; holdLeft = true; }
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') { e.preventDefault(); if (!running && !ended) running = true; holdRight = true; }
+      else if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); activateNitro(); }
+    });
+    window.addEventListener('keyup', e => {
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') holdLeft = false;
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') holdRight = false;
     });
 
     resetGame(levelKey);
