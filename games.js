@@ -105,6 +105,25 @@
     setTimeout(() => playTone(1046, 0.22, 'sine', 0.16), 270);
   }
 
+  // =========================================================================
+  // THREE.JS DYNAMIC LOADER (Real WebGL 3D Engine for Racing & Basketball)
+  // =========================================================================
+  let threeLoadPromise = null;
+  function ensureThree() {
+    if (window.THREE) return Promise.resolve(window.THREE);
+    if (!threeLoadPromise) {
+      threeLoadPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js';
+        s.async = true;
+        s.onload = () => window.THREE ? resolve(window.THREE) : reject(new Error('THREE unavailable'));
+        s.onerror = () => reject(new Error('Failed to load Three.js'));
+        document.head.appendChild(s);
+      });
+    }
+    return threeLoadPromise;
+  }
+
   function buildAwardBar(reason) {
     const delta = (activeMission && activeMission.loc) ? 2 : 1;
     const now = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
@@ -188,118 +207,409 @@
   }
 
   // =========================================================================
-  // GAME 1: 🏀 COURT KING 3D (3D 원근 NBA 스트리트 농구 · 스와이프 슛 · ON FIRE 콤보)
+  // GAME 1: 🏀 NBA CLUTCH 3D (Real Three.js WebGL 3D 아레나 농구 · 수비수 · 핫존 · ON FIRE)
   // =========================================================================
   function initBasketball(root, lockedDiff = '') {
     const LEVELS = {
-      easy: { name: '초급 (5점)', goal: 5, time: 45, moveAmp: 0, moveSpd: 0, windMax: 0, rimScale: 1.12 },
-      mid: { name: '중급 (9점)', goal: 9, time: 45, moveAmp: 0.28, moveSpd: 1.35, windMax: 0, rimScale: 1.02 },
-      hard: { name: '데스매치 (13점)', goal: 13, time: 45, moveAmp: 0.42, moveSpd: 2.05, windMax: 0.22, rimScale: 0.94 }
+      easy: { name: '초급 (6점)', goal: 6, time: 45, moveAmp: 0, moveSpd: 0, defender: false, rimTol: 0.44 },
+      mid: { name: '중급 (10점)', goal: 10, time: 45, moveAmp: 0.85, moveSpd: 1.35, defender: true, rimTol: 0.39 },
+      hard: { name: '데스매치 (15점)', goal: 15, time: 45, moveAmp: 1.35, moveSpd: 2.0, defender: true, rimTol: 0.35 }
     };
     const isLocked = Boolean(normDiff(lockedDiff));
     let levelKey = normDiff(lockedDiff) || 'easy';
-    let score = 0, streak = 0, shotsTaken = 0, timeLeft = 45;
-    let running = false, ended = false, won = false;
-    let hoopT = 0, hoopX = 0, wind = 0, netWave = 0, rimShake = 0, camShake = 0, flashAlpha = 0;
-    let shooterX = 0; // -0.55 to +0.55 in 3D world X
-    let isMoneyball = false;
 
-    // 3D world coords: X in [-1.2, 1.2], Y = height (0 = floor, 1.35 = rim), Z = depth (0 = shooter, 1.0 = hoop)
-    const HOOP_Z = 1.0;
-    const HOOP_Y = 1.28;
-    const BOARD_Z = 1.11;
-    const GRAV = 3.15;
+    // Court spots (x, z) around the 3-point arc facing hoop at (0, 3.05, 0)
+    const SPOTS = [
+      { x: 0, z: 6.4, label: 'TOP OF KEY' },
+      { x: -2.4, z: 5.8, label: 'LEFT WING' },
+      { x: 2.4, z: 5.8, label: 'RIGHT WING' },
+      { x: -3.5, z: 4.5, label: 'LEFT CORNER' },
+      { x: 3.5, z: 4.5, label: 'RIGHT CORNER' }
+    ];
 
-    let ball = {
-      x: 0, y: 0.34, z: 0.0,
+    let score = 0, streak = 0, shots = 0, timeLeft = 45;
+    let running = false, ended = false, won = false, buzzerWaiting = false;
+    let spotIdx = 0, hotSpotIdx = 1, isMoneyball = false;
+    let hoopT = 0, hoopX = 0, netWave = 0, camShake = 0, boardFlash = 0;
+    let defX = 0, defDir = 1, defJumpY = 0, defJumpVy = 0, defCool = 1.2;
+
+    const RIM_Y = 3.05, RIM_R = 0.46, BALL_R = 0.24, GRAV = 11.8;
+    let bState = {
+      x: 0, y: 1.45, z: 6.4,
       vx: 0, vy: 0, vz: 0,
-      rotX: 0, rotZ: 0,
-      flying: false, scored: false, touchedRim: false, touchedBoard: false,
-      passedRimPlane: false, deadTimer: 0,
-      trail: []
+      flying: false, scored: false, touchedRim: false, touchedBoard: false, blocked: false,
+      deadT: 0, contested: false
     };
     let swipe = null;
-    let particles = [], popups = [], crowdFlashes = [];
-    let rafId = null, lastTime = 0;
+    let rafId = null, lastTime = 0, destroyed = false;
+
+    // Three.js objects (created once, reused cleanly)
+    let THREE_REF = null, renderer = null, scene = null, camera = null;
+    let ballMesh = null, shadowMesh = null, hoopGroup = null, netMesh = null, boardBorderMat = null;
+    let defenderGroup = null, hotZoneMesh = null, arcDots = [], fireParts = [];
+    let ballTexNormal = null, ballTexMoney = null, ballTexFire = null;
 
     function cfg() { return LEVELS[levelKey]; }
 
-    // Perspective projection from 3D world (x, y, z) to canvas (720 x 820)
-    const W = 720, H = 820;
-    const CAM_Y = 0.72, CAM_Z = -0.78, FOCAL = 590;
-    function project(wx, wy, wz) {
-      const dz = Math.max(0.18, wz - CAM_Z);
-      const scale = FOCAL / dz;
-      const sx = W * 0.5 + wx * scale;
-      const sy = H * 0.62 - (wy - CAM_Y) * scale;
-      return { x: sx, y: sy, s: scale };
-    }
-
-    function spawnBall(moveSpot) {
-      if (moveSpot && score > 0) {
-        const spots = [-0.46, -0.22, 0, 0.22, 0.46];
-        shooterX = spots[Math.floor(Math.random() * spots.length)];
-      } else if (!moveSpot) {
-        shooterX = 0;
+    function makeBallTexture(mode) {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 256;
+      const g = c.getContext('2d');
+      const gr = g.createLinearGradient(0, 0, 0, 256);
+      if (mode === 'money') {
+        gr.addColorStop(0, '#fef08a'); gr.addColorStop(0.5, '#eab308'); gr.addColorStop(1, '#854d0e');
+      } else if (mode === 'fire') {
+        gr.addColorStop(0, '#fef08a'); gr.addColorStop(0.4, '#f97316'); gr.addColorStop(1, '#991b1b');
+      } else {
+        gr.addColorStop(0, '#fb923c'); gr.addColorStop(0.5, '#ea580c'); gr.addColorStop(1, '#9a3412');
       }
-      isMoneyball = ((shotsTaken + 1) % 4 === 0);
-      wind = cfg().windMax > 0 ? (Math.random() * 2 - 1) * cfg().windMax : 0;
-      ball = {
-        x: shooterX, y: 0.30, z: 0.0,
-        vx: 0, vy: 0, vz: 0,
-        rotX: 0, rotZ: 0,
-        flying: false, scored: false, touchedRim: false, touchedBoard: false,
-        passedRimPlane: false, deadTimer: 0,
-        trail: []
-      };
+      g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+      // Leather pebbles
+      g.fillStyle = 'rgba(0,0,0,0.08)';
+      for (let i = 0; i < 650; i++) {
+        g.fillRect((i * 73) % 512, (i * 41) % 256, 2, 2);
+      }
+      // Classic basketball seams
+      g.strokeStyle = mode === 'money' ? '#422006' : '#1c0f0a';
+      g.lineWidth = 7;
+      g.beginPath(); g.moveTo(0, 128); g.lineTo(512, 128); g.stroke();
+      g.beginPath(); g.moveTo(128, 0); g.lineTo(128, 256); g.moveTo(384, 0); g.lineTo(384, 256); g.stroke();
+      g.beginPath(); g.arc(128, 128, 92, -Math.PI * 0.45, Math.PI * 0.45); g.stroke();
+      g.beginPath(); g.arc(384, 128, 92, Math.PI * 0.55, Math.PI * 1.45); g.stroke();
+      const tex = new THREE_REF.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
     }
 
-    function spawnBurst(sx, sy, color, count, speed = 260) {
+    function makeCourtTexture() {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 1024;
+      const g = c.getContext('2d');
+      // Rich hardwood planks
+      for (let y = 0; y < 1024; y += 32) {
+        const shade = (y / 32) % 2 === 0 ? '#b4621e' : '#a45416';
+        g.fillStyle = shade;
+        g.fillRect(0, y, 1024, 32);
+        for (let x = 0; x < 1024; x += 128) {
+          g.fillStyle = ((x + y) % 256 === 0) ? 'rgba(255,220,160,0.07)' : 'rgba(40,15,0,0.07)';
+          g.fillRect(x, y, 128, 30);
+        }
+      }
+      // Dark navy painted key
+      g.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      g.fillRect(362, 120, 300, 420);
+      g.strokeStyle = '#f8fafc';
+      g.lineWidth = 10;
+      g.strokeRect(362, 120, 300, 420);
+      // Free throw circle
+      g.beginPath(); g.arc(512, 540, 120, 0, Math.PI * 2); g.stroke();
+      // 3-point arc
+      g.strokeStyle = '#fde047';
+      g.lineWidth = 10;
+      g.beginPath(); g.arc(512, 220, 440, 0.14 * Math.PI, 0.86 * Math.PI); g.stroke();
+      // Center brand text
+      g.fillStyle = 'rgba(253, 224, 71, 0.25)';
+      g.font = '900 44px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.fillText("APPA'S PLAN ARENA", 512, 345);
+      const tex = new THREE_REF.CanvasTexture(c);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    function showToast(text, color = '#fde047', big = false) {
+      const el = root.querySelector('#bkToast');
+      if (!el) return;
+      el.textContent = text;
+      el.style.color = color;
+      el.style.fontSize = big ? '24px' : '18px';
+      el.style.opacity = '1';
+      el.style.transform = 'translate(-50%, -8px) scale(1.08)';
+      clearTimeout(el._tid);
+      el._tid = setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translate(-50%, 6px) scale(0.95)';
+      }, 950);
+    }
+
+    function spawnFireParticles(pos, colorHex, count = 24) {
+      if (!scene) return;
+      const geo = new THREE_REF.SphereGeometry(0.085, 8, 8);
       for (let i = 0; i < count; i++) {
+        const mat = new THREE_REF.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+        const m = new THREE_REF.Mesh(geo, mat);
+        m.position.copy(pos);
         const a = Math.random() * Math.PI * 2;
-        const sp = speed * (0.35 + Math.random() * 0.85);
-        particles.push({
-          x: sx, y: sy,
-          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 90,
-          life: 0.55 + Math.random() * 0.45, maxLife: 1.0,
-          col: color, r: 3 + Math.random() * 5, grav: 520
-        });
+        const sp = 1.6 + Math.random() * 3.8;
+        m.userData = {
+          vx: Math.cos(a) * sp,
+          vy: 1.2 + Math.random() * 4.2,
+          vz: Math.sin(a) * sp,
+          life: 0.55 + Math.random() * 0.45
+        };
+        scene.add(m);
+        fireParts.push(m);
       }
     }
 
-    function addPopup(text, sx, sy, color, size = 34) {
-      popups.push({ text, x: sx, y: sy, color, size, life: 1.15, maxLife: 1.15 });
+    function buildScene(canvas) {
+      const T = THREE_REF;
+      renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(canvas.width, canvas.height, false);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = T.PCFSoftShadowMap;
+      renderer.toneMapping = T.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+
+      scene = new T.Scene();
+      scene.background = new T.Color(0x070b18);
+      scene.fog = new T.FogExp2(0x070b18, 0.022);
+
+      camera = new T.PerspectiveCamera(48, canvas.width / canvas.height, 0.1, 80);
+      camera.position.set(0, 2.55, 9.6);
+      camera.lookAt(0, 2.75, 0);
+
+      // Arena dramatic lighting
+      scene.add(new T.AmbientLight(0x94a3b8, 0.65));
+      const keyLight = new T.DirectionalLight(0xfff7ed, 1.55);
+      keyLight.position.set(5, 13, 8);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      scene.add(keyLight);
+
+      const rimLight = new T.PointLight(0x38bdf8, 1.8, 22);
+      rimLight.position.set(-5, 6, -3);
+      scene.add(rimLight);
+
+      const warmLight = new T.PointLight(0xf97316, 1.5, 22);
+      warmLight.position.set(5, 6, -2);
+      scene.add(warmLight);
+
+      // Glossy Hardwood Court
+      const floorGeo = new T.PlaneGeometry(18, 18);
+      const floorMat = new T.MeshStandardMaterial({
+        map: makeCourtTexture(),
+        roughness: 0.24,
+        metalness: 0.08
+      });
+      const floor = new T.Mesh(floorGeo, floorMat);
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.set(0, 0, 3.6);
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      // Arena Crowd Stands & LED Ribbon Backdrop
+      const standMat = new T.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+      for (let t = 0; t < 4; t++) {
+        const tier = new T.Mesh(new T.BoxGeometry(24, 1.1, 1.2), standMat);
+        tier.position.set(0, 0.8 + t * 1.15, -4.2 - t * 1.1);
+        scene.add(tier);
+      }
+      // Glowing stadium LED strip
+      const ledMat = new T.MeshBasicMaterial({ color: 0x0284c7 });
+      const ledBar = new T.Mesh(new T.BoxGeometry(22, 0.28, 0.12), ledMat);
+      ledBar.position.set(0, 2.2, -3.5);
+      scene.add(ledBar);
+
+      // Overhead arena light fixtures
+      for (let i = -2; i <= 2; i++) {
+        const lamp = new T.Mesh(new T.BoxGeometry(1.1, 0.16, 0.5), new T.MeshBasicMaterial({ color: 0xe0f2fe }));
+        lamp.position.set(i * 3.4, 8.2, -1.5);
+        scene.add(lamp);
+      }
+
+      // Hot Zone glowing floor ring
+      const hzGeo = new T.RingGeometry(0.62, 0.82, 32);
+      const hzMat = new T.MeshBasicMaterial({ color: 0xfacc15, side: T.DoubleSide, transparent: true, opacity: 0.85 });
+      hotZoneMesh = new T.Mesh(hzGeo, hzMat);
+      hotZoneMesh.rotation.x = -Math.PI / 2;
+      hotZoneMesh.position.set(SPOTS[hotSpotIdx].x, 0.02, SPOTS[hotSpotIdx].z);
+      scene.add(hotZoneMesh);
+
+      // Hoop Assembly (Stanchion + Tempered Glass Backboard + LED Frame + Breakaway Rim + Net)
+      hoopGroup = new T.Group();
+      const pole = new T.Mesh(
+        new T.CylinderGeometry(0.14, 0.18, 3.5, 16),
+        new T.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 })
+      );
+      pole.position.set(0, 1.75, -0.95);
+      hoopGroup.add(pole);
+
+      const arm = new T.Mesh(
+        new T.BoxGeometry(0.22, 0.22, 0.65),
+        new T.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 })
+      );
+      arm.position.set(0, 3.35, -0.68);
+      hoopGroup.add(arm);
+
+      // Tempered glass backboard
+      const board = new T.Mesh(
+        new T.BoxGeometry(1.92, 1.18, 0.06),
+        new T.MeshStandardMaterial({
+          color: 0xe0f2fe, transparent: true, opacity: 0.34,
+          roughness: 0.08, metalness: 0.25
+        })
+      );
+      board.position.set(0, 3.42, -0.42);
+      hoopGroup.add(board);
+
+      // Glowing LED backboard frame
+      boardBorderMat = new T.MeshBasicMaterial({ color: 0xf8fafc });
+      const topF = new T.Mesh(new T.BoxGeometry(1.98, 0.06, 0.08), boardBorderMat);
+      topF.position.set(0, 4.01, -0.42); hoopGroup.add(topF);
+      const botF = new T.Mesh(new T.BoxGeometry(1.98, 0.06, 0.08), boardBorderMat);
+      botF.position.set(0, 2.83, -0.42); hoopGroup.add(botF);
+      const leftF = new T.Mesh(new T.BoxGeometry(0.06, 1.22, 0.08), boardBorderMat);
+      leftF.position.set(-0.96, 3.42, -0.42); hoopGroup.add(leftF);
+      const rightF = new T.Mesh(new T.BoxGeometry(0.06, 1.22, 0.08), boardBorderMat);
+      rightF.position.set(0.96, 3.42, -0.42); hoopGroup.add(rightF);
+
+      // Red inner shooter's square
+      const sqMat = new T.MeshBasicMaterial({ color: 0xef4444 });
+      const sqT = new T.Mesh(new T.BoxGeometry(0.64, 0.04, 0.07), sqMat); sqT.position.set(0, 3.56, -0.40); hoopGroup.add(sqT);
+      const sqB = new T.Mesh(new T.BoxGeometry(0.64, 0.04, 0.07), sqMat); sqB.position.set(0, 3.08, -0.40); hoopGroup.add(sqB);
+      const sqL = new T.Mesh(new T.BoxGeometry(0.04, 0.50, 0.07), sqMat); sqL.position.set(-0.30, 3.32, -0.40); hoopGroup.add(sqL);
+      const sqR = new T.Mesh(new T.BoxGeometry(0.04, 0.50, 0.07), sqMat); sqR.position.set(0.30, 3.32, -0.40); hoopGroup.add(sqR);
+
+      // Metallic orange breakaway rim
+      const rim = new T.Mesh(
+        new T.TorusGeometry(RIM_R, 0.036, 14, 36),
+        new T.MeshStandardMaterial({ color: 0xff4500, metalness: 0.72, roughness: 0.25, emissive: 0x551100 })
+      );
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(0, RIM_Y, 0);
+      hoopGroup.add(rim);
+
+      // 3D Wireframe Mesh Net
+      const netGeo = new T.CylinderGeometry(RIM_R * 0.96, RIM_R * 0.62, 0.62, 14, 5, true);
+      const netMat = new T.MeshBasicMaterial({ color: 0xf8fafc, wireframe: true, transparent: true, opacity: 0.85 });
+      netMesh = new T.Mesh(netGeo, netMat);
+      netMesh.position.set(0, RIM_Y - 0.32, 0);
+      hoopGroup.add(netMesh);
+      scene.add(hoopGroup);
+
+      // 3D Jumping Defender (Mid / Hard)
+      defenderGroup = new T.Group();
+      const dBodyMat = new T.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.4, metalness: 0.2, emissive: 0x3b0714 });
+      const dSkinMat = new T.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+      const torso = new T.Mesh(new T.CapsuleGeometry(0.24, 0.72, 8, 12), dBodyMat);
+      torso.position.y = 1.38; defenderGroup.add(torso);
+      const head = new T.Mesh(new T.SphereGeometry(0.2, 14, 14), dSkinMat);
+      head.position.y = 2.04; defenderGroup.add(head);
+      // Raised blocking arms
+      [-0.28, 0.28].forEach(ax => {
+        const armM = new T.Mesh(new T.CapsuleGeometry(0.08, 0.68, 6, 8), dSkinMat);
+        armM.position.set(ax, 2.08, 0);
+        armM.rotation.z = ax < 0 ? 0.18 : -0.18;
+        defenderGroup.add(armM);
+      });
+      defenderGroup.position.set(0, 0, 2.35);
+      defenderGroup.visible = false;
+      scene.add(defenderGroup);
+
+      // 3D Basketball + Shadow
+      ballTexNormal = makeBallTexture('normal');
+      ballTexMoney = makeBallTexture('money');
+      ballTexFire = makeBallTexture('fire');
+      ballMesh = new T.Mesh(
+        new T.SphereGeometry(BALL_R, 28, 28),
+        new T.MeshStandardMaterial({ map: ballTexNormal, roughness: 0.42, metalness: 0.08 })
+      );
+      ballMesh.castShadow = true;
+      scene.add(ballMesh);
+
+      shadowMesh = new T.Mesh(
+        new T.CircleGeometry(0.32, 24),
+        new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45 })
+      );
+      shadowMesh.rotation.x = -Math.PI / 2;
+      shadowMesh.position.y = 0.015;
+      scene.add(shadowMesh);
+
+      // 3D Aim Preview Arc Dots
+      arcDots = [];
+      const dotGeo = new T.SphereGeometry(0.055, 8, 8);
+      for (let i = 0; i < 12; i++) {
+        const dm = new T.Mesh(dotGeo, new T.MeshBasicMaterial({
+          color: 0x38bdf8, transparent: true, opacity: Math.max(0.15, 0.9 - i * 0.065)
+        }));
+        dm.visible = false;
+        scene.add(dm);
+        arcDots.push(dm);
+      }
     }
 
-    function playSwishSfx(onFire) {
-      playTone(onFire ? 740 : 620, 0.08, 'sine', 0.14);
-      setTimeout(() => playTone(onFire ? 980 : 840, 0.11, 'triangle', 0.14), 60);
-      setTimeout(() => playTone(onFire ? 1320 : 1120, 0.16, 'sine', 0.13), 120);
+    function spawnBall(advanceSpot) {
+      if (advanceSpot) {
+        spotIdx = (spotIdx + 1 + Math.floor(Math.random() * 3)) % SPOTS.length;
+        if (shots % 5 === 0) hotSpotIdx = Math.floor(Math.random() * SPOTS.length);
+      } else {
+        spotIdx = 0;
+        hotSpotIdx = 1;
+      }
+      isMoneyball = ((shots + 1) % 4 === 0);
+      const sp = SPOTS[spotIdx];
+      bState = {
+        x: sp.x, y: 1.48, z: sp.z,
+        vx: 0, vy: 0, vz: 0,
+        flying: false, scored: false, touchedRim: false, touchedBoard: false, blocked: false,
+        deadT: 0, contested: false
+      };
+      if (ballMesh) {
+        ballMesh.material.map = streak >= 3 ? ballTexFire : (isMoneyball ? ballTexMoney : ballTexNormal);
+        ballMesh.material.emissive.setHex(streak >= 3 ? 0x7c2d12 : (isMoneyball ? 0x422006 : 0x000000));
+        ballMesh.material.needsUpdate = true;
+      }
+      if (hotZoneMesh) {
+        hotZoneMesh.position.set(SPOTS[hotSpotIdx].x, 0.02, SPOTS[hotSpotIdx].z);
+      }
     }
 
-    function resetGame(key) {
-      if (key) levelKey = key;
-      score = 0; streak = 0; shotsTaken = 0; timeLeft = cfg().time;
-      running = false; ended = false; won = false;
-      hoopT = 0; hoopX = 0; netWave = 0; rimShake = 0; camShake = 0; flashAlpha = 0;
-      particles = []; popups = []; swipe = null;
-      spawnBall(false);
-      renderShell();
-      if (!rafId) { lastTime = performance.now(); rafId = requestAnimationFrame(loop); }
+    function computeShot3D(sw) {
+      const dx = sw.curX - sw.startX;
+      const dy = sw.startY - sw.curY;
+      const clampedDy = Math.max(40, Math.min(340, dy));
+      // Sweet spot around dy = 185px
+      const pwr = clampedDy / 185;
+      const sp = SPOTS[spotIdx];
+      const flightT = 0.96;
+      // Aim toward hoopX with player swipe horizontal correction
+      const targetX = hoopX + (dx / 155) * 2.15;
+      const targetZ = (1 - pwr) * 1.85; // pwr=1 lands dead-center on z=0!
+      const vx = (targetX - sp.x) / flightT;
+      const vz = (targetZ - sp.z) / flightT;
+      const vy = (RIM_Y - sp.y + 0.5 * GRAV * flightT * flightT) / flightT + (pwr - 1) * 1.65;
+      const isGreen = Math.abs(pwr - 1.0) < 0.14 && Math.abs(dx) < 38;
+      return { vx, vy, vz, isGreen, pwr };
+    }
+
+    function updateHud() {
+      const scEl = root.querySelector('#bkScore');
+      const tmEl = root.querySelector('#bkTime');
+      const stEl = root.querySelector('#bkStreak');
+      const spEl = root.querySelector('#bkSpotBadge');
+      if (scEl) scEl.textContent = `${score} / ${cfg().goal}점`;
+      if (tmEl) tmEl.textContent = `⏱️ ${Math.max(0, timeLeft).toFixed(1)}s`;
+      if (stEl) stEl.textContent = streak >= 3 ? `🔥 ON FIRE x${streak}` : (streak > 0 ? `✨ ${streak}연속` : `🏆 최고 ${gameRecords.basketBest}점`);
+      if (spEl) {
+        const isHot = spotIdx === hotSpotIdx;
+        spEl.textContent = `${SPOTS[spotIdx].label}${isHot ? ' · 🔥 2X HOT ZONE' : ''}${isMoneyball ? ' · 🌟 MONEYBALL' : ''}`;
+      }
     }
 
     function finishGame(isWin) {
-      ended = true; running = false; won = isWin;
+      ended = true; running = false; won = isWin; buzzerWaiting = false;
       if (score > gameRecords.basketBest) { gameRecords.basketBest = score; saveRecords(); }
-      if (isWin) playWinFanfare(); else playTone(165, 0.28, 'sawtooth', 0.13);
+      if (isWin) playWinFanfare(); else playTone(160, 0.3, 'sawtooth', 0.14);
       const box = root.querySelector('#bkResult');
       if (box) {
         box.innerHTML = `
           <div style="text-align:center; padding:14px; background:${isWin ? 'var(--gold-dim)' : 'rgba(217,72,88,0.16)'}; border:1px solid ${isWin ? 'var(--border-strong)' : 'rgba(217,72,88,0.45)'}; border-radius:12px; margin-top:12px;">
             <div style="font-size:17px; font-weight:900; color:${isWin ? 'var(--gold-light)' : '#ff9ca7'};">
-              ${isWin ? `🏆 ${score}점 클리어! 코트 킹 등극!` : `⏱️ 버저 비터 종료! (${score} / ${cfg().goal}점)`}
+              ${isWin ? `🏆 ${score}점 클리어! NBA 클러치 마스터!` : `⏱️ 버저 비터 종료! (${score} / ${cfg().goal}점)`}
             </div>
-            ${isWin ? buildAwardBar(`코트 킹 3D 농구 ${cfg().name} 클리어`) : ''}
+            ${isWin ? buildAwardBar(`NBA 클러치 3D 농구 ${cfg().name} 클리어`) : ''}
             <button class="btn btn-primary btn-sm" id="bkRetry" style="margin-top:10px;">다시 도전하기</button>
           </div>
         `;
@@ -308,627 +618,283 @@
       }
     }
 
-    function computeShotVel(sw) {
-      const dx = sw.curX - sw.startX;
-      const dy = sw.startY - sw.curY; // upward swipe is positive
-      const clampedDy = Math.max(40, Math.min(340, dy));
-      // Normalized power around sweet spot (~185px swipe = perfect hoop distance)
-      const pwr = clampedDy / 185;
-      const flightT = 0.88;
-      // Ideal vz to reach HOOP_Z in flightT is ~1.14
-      const vz = 0.72 + pwr * 0.44;
-      // Ideal vy so ball arcs above HOOP_Y and descends smoothly
-      const vy = 1.68 + pwr * 0.88;
-      // Lateral aim combines shooter offset compensation + player swipe dx
-      const aimX = (dx / 235) * 0.92;
-      const vx = aimX / flightT;
-      return { vx, vy, vz };
-    }
-
-    function updateHud() {
-      const scEl = root.querySelector('#bkScore');
-      const tmEl = root.querySelector('#bkTime');
-      const stEl = root.querySelector('#bkStreak');
-      if (scEl) scEl.textContent = `${score} / ${cfg().goal}점`;
-      if (tmEl) tmEl.textContent = `⏱️ ${Math.max(0, timeLeft).toFixed(1)}s`;
-      if (stEl) stEl.textContent = streak >= 3 ? `🔥 ON FIRE x${streak}` : (streak > 0 ? `✨ ${streak}연속` : `🏆 최고 ${gameRecords.basketBest}점`);
-    }
-
     function step(dt) {
-      if (ended) return;
-      if (running) {
+      if (ended || !scene) return;
+      if (running && !buzzerWaiting) {
         timeLeft -= dt;
         if (timeLeft <= 0) {
           timeLeft = 0;
-          updateHud();
-          finishGame(score >= cfg().goal);
-          return;
+          if (bState.flying && !bState.scored) {
+            buzzerWaiting = true;
+            showToast('🚨 BUZZER BEATER?!', '#f87171', true);
+          } else {
+            updateHud();
+            finishGame(score >= cfg().goal);
+            return;
+          }
         }
       }
 
-      // Move hoop smoothly on mid/hard
+      // Move hoop
       if (cfg().moveAmp > 0) {
         hoopT += dt * cfg().moveSpd;
         hoopX = Math.sin(hoopT) * cfg().moveAmp;
       } else {
         hoopX = 0;
       }
+      if (hoopGroup) hoopGroup.position.x = hoopX;
 
-      if (netWave > 0) netWave = Math.max(0, netWave - dt * 2.2);
-      if (rimShake > 0) rimShake = Math.max(0, rimShake - dt * 4.5);
-      if (camShake > 0) camShake = Math.max(0, camShake - dt * 24);
-      if (flashAlpha > 0) flashAlpha = Math.max(0, flashAlpha - dt * 2.4);
-
-      // Ambient stadium camera flashes
-      if (Math.random() < dt * 2.8) {
-        crowdFlashes.push({
-          x: 40 + Math.random() * (W - 80),
-          y: 120 + Math.random() * 210,
-          life: 0.25 + Math.random() * 0.25,
-          maxLife: 0.5
-        });
+      // Defender AI on Mid / Hard
+      if (defenderGroup) {
+        defenderGroup.visible = cfg().defender;
+        if (cfg().defender) {
+          defX += defDir * dt * (levelKey === 'hard' ? 2.5 : 1.7);
+          if (Math.abs(defX) > 1.55) defDir *= -1;
+          defCool -= dt;
+          if (bState.flying && bState.z < 3.6 && bState.z > 1.8 && defJumpY === 0 && defCool <= 0) {
+            defJumpVy = 4.6;
+            defCool = 1.6;
+          }
+          if (defJumpY > 0 || defJumpVy !== 0) {
+            defJumpY += defJumpVy * dt;
+            defJumpVy -= 13.5 * dt;
+            if (defJumpY <= 0) { defJumpY = 0; defJumpVy = 0; }
+          }
+          defenderGroup.position.set(defX, defJumpY, 2.35);
+        }
       }
-      crowdFlashes.forEach(f => f.life -= dt);
-      crowdFlashes = crowdFlashes.filter(f => f.life > 0);
 
-      // Ball 3D physics
-      if (ball.flying) {
-        const prevY = ball.y;
-        const prevZ = ball.z;
-        ball.vx += wind * dt * 0.85;
-        ball.vy -= GRAV * dt;
-        ball.x += ball.vx * dt;
-        ball.y += ball.vy * dt;
-        ball.z += ball.vz * dt;
-        ball.rotX += dt * 11;
-        ball.rotZ += ball.vx * dt * 3;
+      // Smooth 3D camera orbit to current shooting spot!
+      const sp = SPOTS[spotIdx];
+      const desiredCamX = sp.x * 1.22;
+      const desiredCamZ = sp.z + 3.05;
+      camera.position.x += (desiredCamX - camera.position.x) * Math.min(1, dt * 4.5);
+      camera.position.z += (desiredCamZ - camera.position.z) * Math.min(1, dt * 4.5);
+      camera.position.y += (2.55 - camera.position.y) * Math.min(1, dt * 4.5);
+      if (camShake > 0.01) {
+        camera.position.x += (Math.random() - 0.5) * camShake;
+        camera.position.y += (Math.random() - 0.5) * camShake;
+        camShake = Math.max(0, camShake - dt * 1.4);
+      }
+      camera.lookAt(hoopX * 0.5, 2.75, 0);
 
-        // Trail for On Fire / Moneyball / fast arc
-        const p = project(ball.x, ball.y, ball.z);
-        ball.trail.push({ x: p.x, y: p.y, r: Math.max(6, 0.115 * p.s), life: 0.32 });
-        if (ball.trail.length > 16) ball.trail.shift();
+      // Animate hot zone pulse & net wave & board flash
+      if (hotZoneMesh) {
+        const s = 1 + Math.sin(performance.now() * 0.006) * 0.08;
+        hotZoneMesh.scale.set(s, s, 1);
+      }
+      if (netWave > 0 && netMesh) {
+        netWave = Math.max(0, netWave - dt * 2.0);
+        netMesh.scale.set(1 + Math.sin(netWave * 18) * netWave * 0.25, 1 + netWave * 0.22, 1 + Math.cos(netWave * 18) * netWave * 0.25);
+        netMesh.rotation.z = Math.sin(netWave * 22) * netWave * 0.22;
+      } else if (netMesh) {
+        netMesh.scale.set(1, 1, 1);
+        netMesh.rotation.z = 0;
+      }
+      if (boardFlash > 0 && boardBorderMat) {
+        boardFlash = Math.max(0, boardFlash - dt * 2.2);
+        boardBorderMat.color.setHex(boardFlash > 0.1 ? (streak >= 3 ? 0xf97316 : 0xfacc15) : 0xf8fafc);
+      }
 
-        const rimR = 0.205 * cfg().rimScale;
-        const ballR = 0.105;
+      // Aim preview arc dots while dragging
+      if (swipe && !bState.flying) {
+        const { vx, vy, vz, isGreen } = computeShot3D(swipe);
+        for (let i = 0; i < arcDots.length; i++) {
+          const t = (i + 1) * 0.075;
+          const dm = arcDots[i];
+          dm.visible = true;
+          dm.position.set(
+            bState.x + vx * t,
+            bState.y + vy * t - 0.5 * GRAV * t * t,
+            bState.z + vz * t
+          );
+          dm.material.color.setHex(isGreen ? 0x4ade80 : (isMoneyball ? 0xfacc15 : 0x38bdf8));
+        }
+      } else {
+        arcDots.forEach(d => d.visible = false);
+      }
 
-        // Backboard collision (glass bounce!)
-        if (!ball.scored && prevZ < BOARD_Z - ballR && ball.z >= BOARD_Z - ballR) {
-          if (Math.abs(ball.x - hoopX) < 0.44 && ball.y > HOOP_Y - 0.12 && ball.y < HOOP_Y + 0.56) {
-            ball.z = BOARD_Z - ballR;
-            ball.vz = -Math.abs(ball.vz) * 0.48;
-            ball.vx *= 0.72;
-            ball.vy *= 0.82;
-            ball.touchedBoard = true;
-            playTone(290, 0.06, 'square', 0.09);
-            const bp = project(ball.x, ball.y, ball.z);
-            spawnBurst(bp.x, bp.y, '#e0f2fe', 8, 120);
+      // Ball 3D Physics
+      if (bState.flying) {
+        const prevY = bState.y;
+        const prevZ = bState.z;
+        bState.vy -= GRAV * dt;
+        bState.x += bState.vx * dt;
+        bState.y += bState.vy * dt;
+        bState.z += bState.vz * dt;
+        if (ballMesh) {
+          ballMesh.rotation.x -= dt * 10;
+          ballMesh.rotation.z += bState.vx * dt * 0.8;
+        }
+
+        // Fire trail when ON FIRE
+        if (streak >= 3 && Math.random() < 0.65 && ballMesh) {
+          spawnFireParticles(ballMesh.position, 0xf97316, 1);
+        }
+
+        // Defender block check
+        if (cfg().defender && !bState.blocked && !bState.scored && Math.abs(bState.z - 2.35) < 0.36) {
+          const dReach = 2.48 + defJumpY;
+          if (Math.abs(bState.x - defX) < 0.55 && bState.y < dReach && bState.y > 1.2) {
+            bState.blocked = true;
+            bState.vz = Math.abs(bState.vz) * 0.45 + 1.5;
+            bState.vx += (Math.random() - 0.5) * 3.5;
+            bState.vy = 2.2;
+            camShake = 0.25;
+            playTone(150, 0.16, 'sawtooth', 0.15);
+            showToast('🚫 BLOCKED!', '#fb7185', true);
+          } else if (Math.abs(bState.x - defX) < 0.85 && bState.y >= dReach) {
+            bState.contested = true;
           }
         }
 
-        // Rim collision & Scoring check when descending near HOOP_Y
-        if (!ball.scored && ball.vy < 0 && prevY >= HOOP_Y && ball.y <= HOOP_Y) {
-          const distToCenter = Math.hypot(ball.x - hoopX, ball.z - HOOP_Z);
-          if (distToCenter < rimR * 0.86) {
+        // Backboard glass collision (z = -0.39)
+        if (!bState.scored && prevZ > -0.39 + BALL_R && bState.z <= -0.39 + BALL_R) {
+          if (Math.abs(bState.x - hoopX) < 0.96 && bState.y > 2.8 && bState.y < 4.05) {
+            bState.z = -0.39 + BALL_R;
+            bState.vz = Math.abs(bState.vz) * 0.46;
+            bState.vx *= 0.72;
+            bState.vy *= 0.82;
+            bState.touchedBoard = true;
+            playTone(300, 0.06, 'square', 0.09);
+          }
+        }
+
+        // Rim & Score Check
+        if (!bState.scored && bState.vy < 0 && prevY >= RIM_Y && bState.y <= RIM_Y) {
+          const d = Math.hypot(bState.x - hoopX, bState.z - 0);
+          if (d < cfg().rimTol) {
             // SCORE!!
-            ball.scored = true;
-            ball.vx *= 0.22;
-            ball.vz *= 0.22;
-            ball.vy = -0.85;
+            bState.scored = true;
+            bState.vx *= 0.18; bState.vz *= 0.18; bState.vy = -2.2;
             netWave = 1.0;
-            rimShake = ball.touchedRim ? 0.8 : 0.25;
+            boardFlash = 1.0;
             streak += 1;
-            const onFire = streak >= 3;
-            const isSwish = !ball.touchedRim && !ball.touchedBoard;
-            const isBank = ball.touchedBoard && !ball.touchedRim;
+            const isSwish = !bState.touchedRim && !bState.touchedBoard;
+            const isHot = spotIdx === hotSpotIdx;
             let pts = 1;
             if (isMoneyball) pts += 1;
-            if (isSwish || onFire) pts += 1;
+            if (isHot) pts += 1;
+            if (isSwish || streak >= 3) pts += 1;
+            if (bState.contested) pts += 1;
             score += pts;
 
-            const hp = project(hoopX, HOOP_Y, HOOP_Z);
-            if (onFire) {
-              camShake = 9;
-              flashAlpha = 0.35;
-              spawnBurst(hp.x, hp.y, '#ff6b2b', 28, 340);
-              spawnBurst(hp.x, hp.y, '#fde047', 20, 280);
-              addPopup(`🔥 ON FIRE! +${pts}`, hp.x, hp.y - 52, '#fde047', 40);
-            } else if (isMoneyball) {
-              camShake = 7;
-              spawnBurst(hp.x, hp.y, '#facc15', 24, 300);
-              addPopup(`🌟 MONEYBALL! +${pts}`, hp.x, hp.y - 48, '#fde047', 36);
+            const burstPos = new THREE_REF.Vector3(hoopX, RIM_Y, 0);
+            if (buzzerWaiting) {
+              camShake = 0.35;
+              spawnFireParticles(burstPos, 0xfacc15, 36);
+              showToast(`🚨 BUZZER BEATER!! +${pts}`, '#fde047', true);
+            } else if (streak >= 3) {
+              camShake = 0.28;
+              spawnFireParticles(burstPos, 0xf97316, 30);
+              spawnFireParticles(burstPos, 0xfacc15, 18);
+              showToast(`🔥 ON FIRE x${streak}! +${pts}`, '#fde047', true);
+            } else if (isHot) {
+              camShake = 0.2;
+              spawnFireParticles(burstPos, 0xfacc15, 24);
+              showToast(`🌟 HOT ZONE SWISH! +${pts}`, '#fde047', true);
             } else if (isSwish) {
-              camShake = 5;
-              spawnBurst(hp.x, hp.y, '#38bdf8', 20, 260);
-              addPopup(`✨ SWISH! +${pts}`, hp.x, hp.y - 44, '#7dd3fc', 36);
-            } else if (isBank) {
-              spawnBurst(hp.x, hp.y, '#a7f3d0', 16, 220);
-              addPopup(`💎 BANK SHOT! +${pts}`, hp.x, hp.y - 44, '#6ee7b7', 34);
+              camShake = 0.16;
+              spawnFireParticles(burstPos, 0x38bdf8, 22);
+              showToast(`💚 PERFECT SWISH! +${pts}`, '#4ade80', true);
             } else {
-              spawnBurst(hp.x, hp.y, '#fbbf24', 14, 210);
-              addPopup(`🏀 GOAL! +${pts}`, hp.x, hp.y - 40, '#fde68a', 32);
+              spawnFireParticles(burstPos, 0x6ee7b7, 16);
+              showToast(bState.touchedBoard ? `💎 BANK SHOT! +${pts}` : `🏀 GOAL! +${pts}`, '#6ee7b7', false);
             }
-            playSwishSfx(onFire);
+            playTone(streak >= 3 ? 740 : 620, 0.08, 'sine', 0.14);
+            setTimeout(() => playTone(streak >= 3 ? 1120 : 940, 0.16, 'triangle', 0.14), 70);
 
             if (score >= cfg().goal) {
               updateHud();
-              setTimeout(() => { if (!ended) finishGame(true); }, 360);
+              setTimeout(() => { if (!ended) finishGame(true); }, 420);
             }
-          } else if (distToCenter < rimR + ballR * 0.9) {
-            // Clank off the rim!
-            ball.touchedRim = true;
-            rimShake = 1.0;
-            camShake = 4;
-            const nx = (ball.x - hoopX) / Math.max(0.01, distToCenter);
-            const nz = (ball.z - HOOP_Z) / Math.max(0.01, distToCenter);
-            ball.vx = nx * 0.95 + (Math.random() - 0.5) * 0.2;
-            ball.vz = nz * 0.65;
-            ball.vy = Math.abs(ball.vy) * 0.45 + 0.5;
-            playTone(210, 0.09, 'sawtooth', 0.11);
-            const rp = project(ball.x, ball.y, ball.z);
-            spawnBurst(rp.x, rp.y, '#fb923c', 10, 160);
+          } else if (d < RIM_R + BALL_R * 0.92) {
+            bState.touchedRim = true;
+            camShake = 0.14;
+            const nx = (bState.x - hoopX) / Math.max(0.01, d);
+            const nz = bState.z / Math.max(0.01, d);
+            bState.vx = nx * 2.4 + (Math.random() - 0.5) * 0.5;
+            bState.vz = nz * 2.2;
+            bState.vy = Math.abs(bState.vy) * 0.45 + 1.8;
+            playTone(215, 0.09, 'sawtooth', 0.11);
           }
         }
 
         // Floor bounce
-        if (ball.y < 0.11) {
-          ball.y = 0.11;
-          ball.vy = Math.abs(ball.vy) * 0.52;
-          ball.vx *= 0.8;
-          ball.vz *= 0.8;
-          if (ball.vy > 0.35) playTone(140, 0.06, 'sine', 0.09);
+        if (bState.y < BALL_R) {
+          bState.y = BALL_R;
+          bState.vy = Math.abs(bState.vy) * 0.52;
+          bState.vx *= 0.8; bState.vz *= 0.8;
+          if (bState.vy > 1.2) playTone(135, 0.06, 'sine', 0.09);
         }
 
-        ball.deadTimer += dt;
-        if (ball.deadTimer > 1.75 || ball.z > 2.0 || Math.abs(ball.x) > 1.9 || (ball.scored && ball.y < 0.25)) {
-          if (!ball.scored) {
-            streak = 0;
-            const mp = project(Math.max(-0.7, Math.min(0.7, ball.x)), 0.75, 0.75);
-            addPopup('MISS', mp.x, mp.y, '#fda4af', 28);
+        bState.deadT += dt;
+        if (bState.deadT > 1.85 || (bState.scored && bState.y < 0.7) || bState.z < -3.5) {
+          if (buzzerWaiting) {
+            updateHud();
+            finishGame(score >= cfg().goal);
+            return;
           }
-          shotsTaken += 1;
+          if (!bState.scored) {
+            streak = 0;
+            if (!bState.blocked) showToast('MISS', '#fda4af', false);
+          }
+          shots += 1;
           spawnBall(true);
         }
+      } else {
+        // Gentle idle dribble bob
+        bState.y = 1.48 + Math.sin(performance.now() * 0.005) * 0.05;
       }
 
-      ball.trail.forEach(t => t.life -= dt);
-      ball.trail = ball.trail.filter(t => t.life > 0);
-      particles.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.grav * dt; p.life -= dt; });
-      particles = particles.filter(p => p.life > 0);
-      popups.forEach(p => { p.y -= 52 * dt; p.life -= dt; });
-      popups = popups.filter(p => p.life > 0);
+      if (ballMesh) ballMesh.position.set(bState.x, bState.y, bState.z);
+      if (shadowMesh) {
+        shadowMesh.position.set(bState.x, 0.015, bState.z);
+        const s = Math.max(0.35, 1.15 - bState.y * 0.18);
+        shadowMesh.scale.set(s, s, 1);
+      }
+
+      // Update 3D particles
+      for (let i = fireParts.length - 1; i >= 0; i--) {
+        const m = fireParts[i];
+        m.userData.life -= dt;
+        if (m.userData.life <= 0) {
+          scene.remove(m);
+          m.material.dispose();
+          fireParts.splice(i, 1);
+        } else {
+          m.position.x += m.userData.vx * dt;
+          m.position.y += m.userData.vy * dt;
+          m.position.z += m.userData.vz * dt;
+          m.userData.vy -= 8.5 * dt;
+          m.material.opacity = Math.min(1, m.userData.life * 1.8);
+          m.scale.setScalar(Math.max(0.2, m.userData.life * 1.4));
+        }
+      }
+
       updateHud();
-    }
-
-    function drawBall3D(c, sx, sy, r, rotX, rotZ, onFire, money) {
-      c.save();
-      c.translate(sx, sy);
-
-      // Fire aura when ON FIRE
-      if (onFire) {
-        const fg = c.createRadialGradient(0, 0, r * 0.5, 0, 0, r * 1.85);
-        fg.addColorStop(0, 'rgba(255, 190, 40, 0.75)');
-        fg.addColorStop(0.5, 'rgba(255, 78, 20, 0.42)');
-        fg.addColorStop(1, 'rgba(255, 40, 0, 0)');
-        c.fillStyle = fg;
-        c.beginPath(); c.arc(0, 0, r * 1.85, 0, Math.PI * 2); c.fill();
-      } else if (money) {
-        const mg = c.createRadialGradient(0, 0, r * 0.6, 0, 0, r * 1.55);
-        mg.addColorStop(0, 'rgba(250, 204, 21, 0.55)');
-        mg.addColorStop(1, 'rgba(250, 204, 21, 0)');
-        c.fillStyle = mg;
-        c.beginPath(); c.arc(0, 0, r * 1.55, 0, Math.PI * 2); c.fill();
-      }
-
-      c.rotate(rotZ);
-      // 3D lit sphere gradient
-      const bg = c.createRadialGradient(-r * 0.34, -r * 0.36, r * 0.1, 0, 0, r);
-      if (money) {
-        bg.addColorStop(0, '#fef9c3');
-        bg.addColorStop(0.35, '#facc15');
-        bg.addColorStop(0.75, '#ca8a04');
-        bg.addColorStop(1, '#713f12');
-      } else if (onFire) {
-        bg.addColorStop(0, '#fff7ed');
-        bg.addColorStop(0.3, '#fb923c');
-        bg.addColorStop(0.75, '#dc2626');
-        bg.addColorStop(1, '#450a0a');
-      } else {
-        bg.addColorStop(0, '#fdba74');
-        bg.addColorStop(0.32, '#f97316');
-        bg.addColorStop(0.76, '#c2410c');
-        bg.addColorStop(1, '#431407');
-      }
-      c.fillStyle = bg;
-      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill();
-
-      // Clip seams inside sphere
-      c.save();
-      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.clip();
-      c.strokeStyle = money ? 'rgba(66,32,6,0.75)' : 'rgba(28,12,4,0.82)';
-      c.lineWidth = Math.max(1.8, r * 0.075);
-
-      const seamOff = Math.sin(rotX) * r * 0.52;
-      // Horizontal curved seam
-      c.beginPath();
-      c.moveTo(-r, seamOff * 0.4);
-      c.quadraticCurveTo(0, seamOff, r, seamOff * 0.4);
-      c.stroke();
-      // Vertical seam
-      c.beginPath();
-      c.moveTo(0, -r);
-      c.quadraticCurveTo(Math.cos(rotX) * r * 0.25, 0, 0, r);
-      c.stroke();
-      // Side curved ribs
-      c.beginPath(); c.arc(-r * 0.88, 0, r * 0.72, -1.0, 1.0); c.stroke();
-      c.beginPath(); c.arc(r * 0.88, 0, r * 0.72, Math.PI - 1.0, Math.PI + 1.0); c.stroke();
-
-      // Specular rim highlight
-      c.fillStyle = 'rgba(255,255,255,0.22)';
-      c.beginPath(); c.ellipse(-r * 0.32, -r * 0.34, r * 0.26, r * 0.14, -0.6, 0, Math.PI * 2); c.fill();
-      c.restore();
-
-      c.strokeStyle = 'rgba(0,0,0,0.35)';
-      c.lineWidth = 1.5;
-      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke();
-      c.restore();
-    }
-
-    function drawNet(c, rimCx, rimCy, rimRx, rimRy, wave) {
-      const cols = 9;
-      const netH = rimRx * 1.18;
-      const sway = Math.sin(wave * Math.PI * 5) * wave * 18;
-      const flare = wave * 10;
-
-      c.save();
-      c.strokeStyle = 'rgba(241, 245, 249, 0.88)';
-      c.lineWidth = 2.4;
-      const topPts = [];
-      const midPts = [];
-      const botPts = [];
-      for (let i = 0; i <= cols; i++) {
-        const t = i / cols;
-        const ang = Math.PI * t;
-        const tx = rimCx - Math.cos(ang) * rimRx;
-        const ty = rimCy + Math.sin(ang) * rimRy * 0.45;
-        const mx = rimCx - Math.cos(ang) * (rimRx * 0.76 + flare) + sway * 0.55;
-        const my = rimCy + netH * 0.52;
-        const bx = rimCx - Math.cos(ang) * (rimRx * 0.58 + flare * 1.3) + sway;
-        const by = rimCy + netH;
-        topPts.push({ x: tx, y: ty });
-        midPts.push({ x: mx, y: my });
-        botPts.push({ x: bx, y: by });
-      }
-      // Diamond weave
-      for (let i = 0; i < cols; i++) {
-        c.beginPath();
-        c.moveTo(topPts[i].x, topPts[i].y);
-        c.lineTo(midPts[i + 1].x, midPts[i + 1].y);
-        c.lineTo(botPts[i].x, botPts[i].y);
-        c.moveTo(topPts[i + 1].x, topPts[i + 1].y);
-        c.lineTo(midPts[i].x, midPts[i].y);
-        c.lineTo(botPts[i + 1].x, botPts[i + 1].y);
-        c.stroke();
-      }
-      c.restore();
-    }
-
-    function draw() {
-      const cv = root.querySelector('#bkCanvas');
-      if (!cv) return;
-      const c = cv.getContext('2d');
-      c.save();
-      if (camShake > 0.2) {
-        c.translate((Math.random() - 0.5) * camShake * 1.6, (Math.random() - 0.5) * camShake * 1.6);
-      }
-
-      // 1. Arena Upper Backdrop & Spotlights
-      const sky = c.createLinearGradient(0, 0, 0, H * 0.62);
-      sky.addColorStop(0, '#070b18');
-      sky.addColorStop(0.55, '#111a36');
-      sky.addColorStop(1, '#1e293b');
-      c.fillStyle = sky;
-      c.fillRect(0, 0, W, H);
-
-      // Stadium volumetric spotlights
-      [150, 360, 570].forEach((lx, idx) => {
-        const lg = c.createLinearGradient(lx, 0, lx + (idx - 1) * 90, H * 0.68);
-        lg.addColorStop(0, 'rgba(186, 230, 253, 0.16)');
-        lg.addColorStop(0.6, 'rgba(56, 189, 248, 0.04)');
-        lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        c.fillStyle = lg;
-        c.beginPath();
-        c.moveTo(lx - 22, 0); c.lineTo(lx + 22, 0);
-        c.lineTo(lx + 145 + (idx - 1) * 70, H * 0.68);
-        c.lineTo(lx - 145 + (idx - 1) * 70, H * 0.68);
-        c.closePath(); c.fill();
-      });
-
-      // Arena tiered crowd silhouettes
-      for (let tier = 0; tier < 3; tier++) {
-        const ty = 195 + tier * 58;
-        c.fillStyle = tier === 0 ? '#0d1428' : (tier === 1 ? '#131d38' : '#192647');
-        c.fillRect(0, ty, W, 62);
-        c.fillStyle = 'rgba(255,255,255,0.06)';
-        c.fillRect(0, ty, W, 2);
-        for (let cx = 14 + (tier * 9); cx < W; cx += 26) {
-          c.fillStyle = `rgba(${110 + (cx % 70)}, ${130 + (tier * 20)}, ${185 + (cx % 50)}, 0.24)`;
-          c.beginPath(); c.arc(cx, ty + 24 + Math.sin(cx * 0.3) * 4, 7.5, 0, Math.PI * 2); c.fill();
-        }
-      }
-
-      // Crowd camera flashes
-      crowdFlashes.forEach(f => {
-        const a = Math.sin((f.life / f.maxLife) * Math.PI);
-        c.fillStyle = `rgba(255, 255, 255, ${a * 0.85})`;
-        c.beginPath(); c.arc(f.x, f.y, 4 + a * 8, 0, Math.PI * 2); c.fill();
-      });
-
-      // Arena LED Ribbon Board
-      const ribY = 362;
-      c.fillStyle = '#090d1c';
-      c.fillRect(0, ribY, W, 38);
-      const ribGrad = c.createLinearGradient(0, ribY, W, ribY);
-      ribGrad.addColorStop(0, '#0284c7');
-      ribGrad.addColorStop(0.5, streak >= 3 ? '#f97316' : '#d4af37');
-      ribGrad.addColorStop(1, '#0284c7');
-      c.fillStyle = ribGrad;
-      c.fillRect(0, ribY, W, 3);
-      c.fillRect(0, ribY + 35, W, 3);
-      c.fillStyle = streak >= 3 ? '#fde047' : '#e2e8f0';
-      c.font = '900 17px system-ui, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(
-        streak >= 3 ? '🔥 ON FIRE MODE · BONUS POINTS ACTIVE 🔥' : '★ APPA\'S PLAN ARENA · COURT KING 3D ★',
-        W / 2, ribY + 25
-      );
-
-      // 2. 3D Polished Hardwood Court Floor
-      const floorTop = 400;
-      const wood = c.createLinearGradient(0, floorTop, 0, H);
-      wood.addColorStop(0, '#78350f');
-      wood.addColorStop(0.25, '#b45309');
-      wood.addColorStop(0.65, '#d97706');
-      wood.addColorStop(1, '#92400e');
-      c.fillStyle = wood;
-      c.fillRect(0, floorTop, W, H - floorTop);
-
-      // Perspective hardwood planks
-      c.strokeStyle = 'rgba(69, 26, 3, 0.28)';
-      c.lineWidth = 1.5;
-      for (let i = -8; i <= 8; i++) {
-        const p1 = project(i * 0.28, 0, 1.45);
-        const p2 = project(i * 0.28, 0, -0.35);
-        c.beginPath(); c.moveTo(p1.x, Math.max(floorTop, p1.y)); c.lineTo(p2.x, p2.y); c.stroke();
-      }
-      // Painted Key (lane)
-      const kFL = project(-0.48, 0, 1.3);
-      const kFR = project(0.48, 0, 1.3);
-      const kBR = project(0.48, 0, 0.32);
-      const kBL = project(-0.48, 0, 0.32);
-      c.fillStyle = 'rgba(15, 23, 42, 0.42)';
-      c.beginPath();
-      c.moveTo(kFL.x, kFL.y); c.lineTo(kFR.x, kFR.y);
-      c.lineTo(kBR.x, kBR.y); c.lineTo(kBL.x, kBL.y);
-      c.closePath(); c.fill();
-      c.strokeStyle = 'rgba(255,255,255,0.75)';
-      c.lineWidth = 3;
-      c.stroke();
-
-      // 3-point arc
-      c.strokeStyle = 'rgba(255,255,255,0.62)';
-      c.lineWidth = 3.5;
-      c.beginPath();
-      for (let a = -1.15; a <= 1.15; a += 0.08) {
-        const pt = project(Math.sin(a) * 0.92, 0, 1.1 - Math.cos(a) * 0.96);
-        if (a === -1.15) c.moveTo(pt.x, pt.y); else c.lineTo(pt.x, pt.y);
-      }
-      c.stroke();
-
-      // Floor specular sheen
-      const sheen = c.createRadialGradient(W / 2, floorTop + 80, 20, W / 2, floorTop + 140, 340);
-      sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
-      sheen.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = sheen;
-      c.fillRect(0, floorTop, W, H - floorTop);
-
-      // 3. Stanchion Pole & Tempered Glass Backboard
-      const shakeOff = Math.sin(rimShake * 30) * rimShake * 6;
-      const bCenter = project(hoopX, HOOP_Y + 0.24, BOARD_Z);
-      const bW = 0.86 * bCenter.s;
-      const bH = 0.56 * bCenter.s;
-      const bx = bCenter.x - bW / 2 + shakeOff;
-      const by = bCenter.y - bH / 2;
-
-      // Support pole behind board
-      const poleBot = project(hoopX, 0, BOARD_Z + 0.12);
-      c.fillStyle = '#0f172a';
-      c.fillRect(poleBot.x - 16, bCenter.y, 32, Math.max(0, poleBot.y - bCenter.y));
-      c.fillStyle = '#334155';
-      c.fillRect(poleBot.x - 6, bCenter.y, 8, Math.max(0, poleBot.y - bCenter.y));
-
-      // Glass backboard
-      c.save();
-      const glassGrad = c.createLinearGradient(bx, by, bx + bW, by + bH);
-      glassGrad.addColorStop(0, 'rgba(226, 242, 255, 0.34)');
-      glassGrad.addColorStop(0.5, 'rgba(148, 163, 184, 0.16)');
-      glassGrad.addColorStop(1, 'rgba(241, 245, 249, 0.30)');
-      c.fillStyle = glassGrad;
-      c.strokeStyle = streak >= 3 ? '#fbbf24' : '#f8fafc';
-      c.lineWidth = 6;
-      c.beginPath(); c.roundRect(bx, by, bW, bH, 10); c.fill(); c.stroke();
-
-      // Diagonal glass glare
-      c.fillStyle = 'rgba(255,255,255,0.16)';
-      c.beginPath();
-      c.moveTo(bx + 18, by + 6); c.lineTo(bx + 70, by + 6);
-      c.lineTo(bx + 26, by + bH - 6); c.lineTo(bx + 6, by + bH - 6);
-      c.closePath(); c.fill();
-
-      // Shooter's inner square
-      const sqW = bW * 0.38, sqH = bH * 0.42;
-      c.strokeStyle = streak >= 3 ? '#f97316' : '#ef4444';
-      c.lineWidth = 4;
-      c.strokeRect(bCenter.x - sqW / 2 + shakeOff, by + bH - sqH - 12, sqW, sqH);
-      c.restore();
-
-      // 4. Rim Back Half (drawn behind ball if ball is in front of HOOP_Z)
-      const rimP = project(hoopX, HOOP_Y, HOOP_Z);
-      const rimRx = 0.205 * cfg().rimScale * rimP.s;
-      const rimRy = rimRx * 0.26;
-      const rimCx = rimP.x + shakeOff;
-      const rimCy = rimP.y;
-
-      // Rim mount bracket
-      c.fillStyle = '#b91c1c';
-      c.fillRect(rimCx - 12, rimCy - 8, 24, 14);
-
-      // Back arc of rim
-      c.strokeStyle = streak >= 3 ? '#f59e0b' : '#dc2626';
-      c.lineWidth = 8;
-      c.beginPath();
-      c.ellipse(rimCx, rimCy, rimRx, rimRy, 0, Math.PI, Math.PI * 2);
-      c.stroke();
-
-      // 5. Dynamic Floor Shadow of the Ball
-      const shP = project(ball.x, 0.01, ball.z);
-      const shScale = Math.max(0.28, 1 - ball.y * 0.34);
-      const shRx = 0.115 * shP.s * shScale;
-      c.fillStyle = `rgba(0,0,0,${0.42 * shScale})`;
-      c.beginPath(); c.ellipse(shP.x, shP.y, shRx, shRx * 0.34, 0, 0, Math.PI * 2); c.fill();
-
-      // 6. Swipe 3D Aim Preview Arc (while dragging)
-      if (swipe && !ball.flying) {
-        const { vx, vy, vz } = computeShotVel(swipe);
-        c.save();
-        for (let i = 1; i <= 11; i++) {
-          const t = i * 0.068;
-          const px = ball.x + vx * t + 0.5 * wind * 0.85 * t * t;
-          const py = ball.y + vy * t - 0.5 * GRAV * t * t;
-          const pz = ball.z + vz * t;
-          const pt = project(px, py, pz);
-          const alpha = Math.max(0.12, 0.85 - i * 0.065);
-          c.fillStyle = isMoneyball ? `rgba(250,204,21,${alpha})` : `rgba(125,211,252,${alpha})`;
-          c.beginPath();
-          c.arc(pt.x, pt.y, Math.max(3, 9 - i * 0.5), 0, Math.PI * 2);
-          c.fill();
-        }
-        c.restore();
-      }
-
-      // Helper to render ball + trail
-      const drawBallLayer = () => {
-        // Motion / Fire trail
-        ball.trail.forEach((t, idx) => {
-          const a = (t.life / 0.32) * 0.45;
-          c.fillStyle = streak >= 3
-            ? `rgba(255, ${100 + idx * 8}, 20, ${a})`
-            : (isMoneyball ? `rgba(250, 204, 21, ${a})` : `rgba(251, 146, 60, ${a * 0.65})`);
-          c.beginPath(); c.arc(t.x, t.y, t.r * (0.4 + 0.5 * (t.life / 0.32)), 0, Math.PI * 2); c.fill();
-        });
-        const bp = project(ball.x, ball.y, ball.z);
-        const br = Math.max(12, 0.105 * bp.s);
-        drawBall3D(c, bp.x, bp.y, br, ball.rotX, ball.rotZ, streak >= 3, isMoneyball);
-      };
-
-      // Depth-sorted ball vs front rim & net!
-      const ballBehindFrontRim = ball.z >= HOOP_Z - 0.04;
-      if (ballBehindFrontRim) {
-        drawBallLayer();
-        drawNet(c, rimCx, rimCy, rimRx, rimRy, netWave);
-        c.strokeStyle = streak >= 3 ? '#fde047' : '#ff5722';
-        c.lineWidth = 8.5;
-        c.beginPath();
-        c.ellipse(rimCx, rimCy, rimRx, rimRy, 0, 0, Math.PI);
-        c.stroke();
-      } else {
-        drawNet(c, rimCx, rimCy, rimRx, rimRy, netWave);
-        c.strokeStyle = streak >= 3 ? '#fde047' : '#ff5722';
-        c.lineWidth = 8.5;
-        c.beginPath();
-        c.ellipse(rimCx, rimCy, rimRx, rimRy, 0, 0, Math.PI);
-        c.stroke();
-        drawBallLayer();
-      }
-
-      // 7. Particles & Floating Callouts
-      particles.forEach(p => {
-        c.globalAlpha = Math.max(0, p.life / p.maxLife);
-        c.fillStyle = p.col;
-        c.beginPath(); c.arc(p.x, p.y, p.r, 0, Math.PI * 2); c.fill();
-      });
-      c.globalAlpha = 1;
-
-      popups.forEach(p => {
-        const a = Math.min(1, (p.life / p.maxLife) * 1.6);
-        c.save();
-        c.globalAlpha = a;
-        c.font = `900 ${p.size}px system-ui, sans-serif`;
-        c.textAlign = 'center';
-        c.lineWidth = 6;
-        c.strokeStyle = 'rgba(0,0,0,0.8)';
-        c.strokeText(p.text, p.x, p.y);
-        c.fillStyle = p.color;
-        c.fillText(p.text, p.x, p.y);
-        c.restore();
-      });
-
-      // 8. Top Broadcast Scoreboard Overlay
-      c.fillStyle = 'rgba(6, 10, 22, 0.86)';
-      c.strokeStyle = streak >= 3 ? '#f97316' : 'rgba(212,175,55,0.65)';
-      c.lineWidth = 2.5;
-      c.beginPath(); c.roundRect(140, 16, 440, 68, 16); c.fill(); c.stroke();
-
-      c.fillStyle = '#94a3b8'; c.font = '800 13px system-ui, sans-serif'; c.textAlign = 'center';
-      c.fillText('SCORE', 218, 37);
-      c.fillText('SHOT CLOCK', 360, 37);
-      c.fillText('STREAK', 502, 37);
-
-      c.fillStyle = '#fef08a'; c.font = '900 28px system-ui, sans-serif';
-      c.fillText(`${score}/${cfg().goal}`, 218, 70);
-      c.fillStyle = timeLeft <= 10 ? '#f87171' : '#ffffff';
-      c.fillText(Math.max(0, timeLeft).toFixed(1), 360, 70);
-      c.fillStyle = streak >= 3 ? '#fb923c' : '#38bdf8';
-      c.fillText(streak >= 3 ? `🔥${streak}` : `${streak}`, 502, 70);
-
-      // Wind indicator on Hard
-      if (Math.abs(wind) > 0.02) {
-        const dir = wind > 0 ? '→' : '←';
-        c.fillStyle = 'rgba(15,23,42,0.78)';
-        c.beginPath(); c.roundRect(272, 92, 176, 30, 15); c.fill();
-        c.fillStyle = '#7dd3fc'; c.font = '800 15px system-ui, sans-serif';
-        c.fillText(`💨 바람 ${dir} ${(Math.abs(wind) * 10).toFixed(1)}`, 360, 112);
-      }
-
-      // Moneyball badge
-      if (isMoneyball && !ball.flying) {
-        c.fillStyle = 'rgba(250, 204, 21, 0.2)';
-        c.strokeStyle = '#facc15';
-        c.lineWidth = 2;
-        c.beginPath(); c.roundRect(245, H - 64, 230, 38, 19); c.fill(); c.stroke();
-        c.fillStyle = '#fef08a'; c.font = '900 18px system-ui, sans-serif';
-        c.fillText('🌟 MONEYBALL (+2~3점)', W / 2, H - 39);
-      } else if (!running && !ended) {
-        c.fillStyle = 'rgba(15, 23, 42, 0.78)';
-        c.beginPath(); c.roundRect(160, H - 66, 400, 42, 21); c.fill();
-        c.fillStyle = '#fde68a'; c.font = '800 18px system-ui, sans-serif';
-        c.fillText('👆 공을 골대 방향으로 위로 쓱 밀어 슛하세요!', W / 2, H - 39);
-      }
-
-      if (flashAlpha > 0) {
-        c.fillStyle = `rgba(254, 240, 138, ${flashAlpha})`;
-        c.fillRect(0, 0, W, H);
-      }
-      c.restore();
+      renderer.render(scene, camera);
     }
 
     function loop(now) {
+      if (destroyed) return;
       const dt = Math.min(0.04, (now - lastTime) / 1000);
       lastTime = now;
-      if (isPanelVisible(root)) {
-        step(dt);
-        draw();
-      }
+      if (isPanelVisible(root)) step(dt);
       rafId = requestAnimationFrame(loop);
+    }
+
+    function resetGame(key) {
+      if (key) levelKey = key;
+      score = 0; streak = 0; shots = 0; timeLeft = cfg().time;
+      running = false; ended = false; won = false; buzzerWaiting = false;
+      hoopT = 0; hoopX = 0; netWave = 0; camShake = 0; boardFlash = 0;
+      defX = 0; defJumpY = 0; defJumpVy = 0; swipe = null;
+      const res = root.querySelector('#bkResult');
+      if (res) res.innerHTML = '';
+      root.querySelectorAll('[data-bk-lvl]').forEach(b => b.classList.toggle('active', b.dataset.bkLvl === levelKey));
+      spawnBall(false);
+      updateHud();
     }
 
     function renderShell() {
@@ -940,18 +906,22 @@
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           ${lvlUi}
           <div style="display:flex; gap:10px; font-size:13.5px; font-weight:900; color:var(--gold-light);">
-            <span id="bkScore">${score} / ${cfg().goal}점</span>
+            <span id="bkScore">0 / ${cfg().goal}점</span>
             <span id="bkTime">⏱️ ${cfg().time}.0s</span>
             <span id="bkStreak" style="color:#7dd3fc;">🏆 최고 ${gameRecords.basketBest}점</span>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; align-items:center;">
-          <canvas id="bkCanvas" width="720" height="820" style="width:100%; max-width:400px; height:auto; border-radius:16px; border:1.5px solid var(--border-strong); touch-action:none; cursor:grab; box-shadow:0 16px 36px rgba(0,0,0,0.65);"></canvas>
-          <div style="display:flex; justify-content:space-between; align-items:center; width:100%; max-width:400px; margin-top:8px;">
-            <span style="font-size:12px; color:var(--muted);">👆 위로 스와이프 슛 · 3연속 시 🔥 ON FIRE</span>
+          <div style="position:relative; width:100%; max-width:410px; border-radius:16px; overflow:hidden; border:1.5px solid var(--border-strong); box-shadow:0 18px 40px rgba(0,0,0,0.7); background:#070b18;">
+            <canvas id="bkCanvas" width="720" height="820" style="display:block; width:100%; height:auto; touch-action:none; cursor:grab;"></canvas>
+            <div id="bkSpotBadge" style="position:absolute; top:10px; left:50%; transform:translateX(-50%); background:rgba(6,10,24,0.78); border:1px solid rgba(250,204,21,0.45); color:#fef08a; font-size:11.5px; font-weight:900; padding:4px 12px; border-radius:999px; white-space:nowrap; pointer-events:none;">TOP OF KEY</div>
+            <div id="bkToast" style="position:absolute; top:38%; left:50%; transform:translate(-50%, 0); font-weight:900; text-shadow:0 3px 12px rgba(0,0,0,0.95); pointer-events:none; opacity:0; transition:all 0.22s ease; white-space:nowrap;"></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; width:100%; max-width:410px; margin-top:8px;">
+            <span style="font-size:12px; color:var(--muted);">👆 초록 궤적 맞춰 위로 스와이프 · 3연속 🔥 ON FIRE</span>
             <button class="btn btn-sm" id="bkRestartBtn">다시 시작</button>
           </div>
-          <div id="bkResult" style="width:100%; max-width:400px;"></div>
+          <div id="bkResult" style="width:100%; max-width:410px;"></div>
         </div>
       `;
 
@@ -961,11 +931,11 @@
         return { x: ((e.clientX - r.left) / r.width) * cv.width, y: ((e.clientY - r.top) / r.height) * cv.height };
       };
       cv.addEventListener('pointerdown', e => {
-        if (ended || ball.flying) return;
+        if (ended || bState.flying) return;
         e.preventDefault();
         if (!running) running = true;
         const p = ptOf(e);
-        swipe = { startX: p.x, startY: p.y, curX: p.x, curY: p.y, t0: performance.now() };
+        swipe = { startX: p.x, startY: p.y, curX: p.x, curY: p.y };
         cv.setPointerCapture(e.pointerId);
       });
       cv.addEventListener('pointermove', e => {
@@ -978,10 +948,10 @@
         if (!swipe) return;
         const dy = swipe.startY - swipe.curY;
         if (dy > 32) {
-          const { vx, vy, vz } = computeShotVel(swipe);
-          ball.vx = vx; ball.vy = vy; ball.vz = vz;
-          ball.flying = true;
-          playTone(340, 0.08, 'triangle', 0.13);
+          const { vx, vy, vz } = computeShot3D(swipe);
+          bState.vx = vx; bState.vy = vy; bState.vz = vz;
+          bState.flying = true;
+          playTone(360, 0.08, 'triangle', 0.13);
         }
         swipe = null;
       };
@@ -991,7 +961,19 @@
       root.querySelector('#bkRestartBtn').onclick = () => resetGame(levelKey);
     }
 
-    resetGame(levelKey);
+    renderShell();
+    ensureThree().then(T => {
+      THREE_REF = T;
+      const cv = root.querySelector('#bkCanvas');
+      if (!cv) return;
+      buildScene(cv);
+      resetGame(levelKey);
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(loop);
+    }).catch(() => {
+      const box = root.querySelector('#bkResult');
+      if (box) box.innerHTML = '<div style="padding:12px; color:#fda4af; text-align:center;">3D 엔진 로딩에 실패했어요. 인터넷 연결을 확인 후 새로고침해 주세요.</div>';
+    });
   }
 
   // =========================================================================
@@ -1635,104 +1617,329 @@
   }
 
   // =========================================================================
-  // GAME 4: 🏎️ NEON HORIZON 3D (아웃런/호라이즌 스타일 3D 원근 슈퍼카 레이싱)
+  // GAME 4: 🏎️ APEX TURBO 3D (Real Three.js WebGL 3D 슈퍼카 레이싱 · 점프대 · 드리프트 · 테이크다운)
   // =========================================================================
   function initRacing(root, lockedDiff = '') {
     const LEVELS = {
-      easy: { name: '초급 (600m)', goal: 600, maxSpd: 265, curveAmp: 1.5, spawnRate: 1.05 },
-      mid: { name: '중급 (1,000m)', goal: 1000, maxSpd: 315, curveAmp: 2.3, spawnRate: 0.78 },
-      hard: { name: '데스매치 (1,500m)', goal: 1500, maxSpd: 365, curveAmp: 3.1, spawnRate: 0.56 }
+      easy: { name: '초급 (600m)', goal: 600, maxSpd: 270, spawnRate: 1.05, rivalSpd: 145 },
+      mid: { name: '중급 (1,000m)', goal: 1000, maxSpd: 325, spawnRate: 0.78, rivalSpd: 175 },
+      hard: { name: '데스매치 (1,500m)', goal: 1500, maxSpd: 380, spawnRate: 0.56, rivalSpd: 210 }
     };
     const isLocked = Boolean(normDiff(lockedDiff));
     let levelKey = normDiff(lockedDiff) || 'easy';
 
-    const W = 720, H = 820;
-    const HORIZON = 305;
-    const ROAD_SEGS = 92;
+    const ROAD_HALF = 5.4;
+    const LANES = [-3.6, -1.2, 1.2, 3.6];
+    const RIVAL_COLORS = [0x38bdf8, 0x10b981, 0xa855f7, 0xf97316, 0xec4899];
 
-    let playerX = 0; // -1.0 (left edge) to +1.0 (right edge)
-    let steerVel = 0, steerInput = 0;
-    let speed = 0, dist = 0, trackPos = 0;
-    let lives = 3, nitroGauge = 45, nitroActive = 0, invuln = 0;
-    let nearMissCombo = 0, camShake = 0, skyOffset = 0;
+    let playerX = 0, playerY = 0, playerVy = 0, steerVel = 0, steerInput = 0;
+    let speed = 0, dist = 0, lives = 3, nitroGauge = 55, nitroActive = 0, invuln = 0;
+    let nearMissCombo = 0, takedowns = 0, camShake = 0;
     let running = false, ended = false, won = false;
-    let spawnT = 0, padT = 0;
-    let rivals = [], pads = [], sparks = [], popups = [], speedLines = [];
-    let rafId = null, lastTime = 0;
+    let spawnT = 0.6, rampT = 2.8, orbT = 1.4;
     let holdLeft = false, holdRight = false, touchDragX = null;
+    let rafId = null, lastTime = 0;
 
-    const RIVAL_PALETTE = [
-      { body: '#38bdf8', dark: '#0369a1', glow: '#7dd3fc' },
-      { body: '#34d399', dark: '#047857', glow: '#6ee7b7' },
-      { body: '#c084fc', dark: '#6b21a8', glow: '#e9d5ff' },
-      { body: '#fb923c', dark: '#c2410c', glow: '#fed7aa' },
-      { body: '#f472b6', dark: '#be185d', glow: '#fbcfe8' }
-    ];
+    // Three.js objects
+    let THREE_REF = null, renderer = null, scene = null, camera = null;
+    let playerCar = null, flameL = null, flameR = null, underLight = null;
+    let roadTex = null, roadMesh = null;
+    let arches = [], buildings = [], rivals = [], ramps = [], orbs = [], sparks = [];
 
     function cfg() { return LEVELS[levelKey]; }
 
-    // Procedural curving & rolling hills track based on world distance
-    function getTrackCurve(zWorld) {
-      const amp = cfg().curveAmp;
-      return (Math.sin(zWorld * 0.011) * 0.65 + Math.sin(zWorld * 0.027 + 1.4) * 0.35) * amp;
+    function showBanner(text, color = '#38bdf8') {
+      const el = root.querySelector('#rcBanner');
+      if (!el) return;
+      el.textContent = text;
+      el.style.color = color;
+      el.style.opacity = '1';
+      el.style.transform = 'translate(-50%, -6px) scale(1.08)';
+      clearTimeout(el._tid);
+      el._tid = setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translate(-50%, 8px) scale(0.95)';
+      }, 950);
     }
-    function getTrackHill(zWorld) {
-      return Math.sin(zWorld * 0.018) * 18 + Math.cos(zWorld * 0.039) * 9;
+
+    function makeRoadTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const g = c.getContext('2d');
+      g.fillStyle = '#111827'; g.fillRect(0, 0, 512, 512);
+      // Subtle wet asphalt grain
+      for (let i = 0; i < 900; i++) {
+        g.fillStyle = i % 2 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.08)';
+        g.fillRect((i * 89) % 512, (i * 53) % 512, 3, 18);
+      }
+      // Red/white racing curbs
+      for (let y = 0; y < 512; y += 64) {
+        g.fillStyle = (y / 64) % 2 === 0 ? '#f43f5e' : '#f8fafc';
+        g.fillRect(0, y, 22, 64);
+        g.fillRect(490, y, 22, 64);
+      }
+      // Neon cyan inner edge lines
+      g.fillStyle = '#38bdf8';
+      g.fillRect(24, 0, 6, 512);
+      g.fillRect(482, 0, 6, 512);
+      // 4-lane dashed dividers
+      g.fillStyle = 'rgba(248, 250, 252, 0.62)';
+      [138, 256, 374].forEach(lx => {
+        for (let y = 16; y < 512; y += 96) {
+          g.fillRect(lx - 4, y, 8, 52);
+        }
+      });
+      const tex = new THREE_REF.CanvasTexture(c);
+      tex.wrapS = THREE_REF.RepeatWrapping;
+      tex.wrapT = THREE_REF.RepeatWrapping;
+      tex.repeat.set(1, 14);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    function buildSupercarMesh(bodyColor, isPlayer) {
+      const T = THREE_REF;
+      const g = new T.Group();
+      const bodyMat = new T.MeshStandardMaterial({
+        color: bodyColor, metalness: 0.78, roughness: 0.2,
+        emissive: isPlayer ? 0x2a1a00 : 0x050814
+      });
+      const darkMat = new T.MeshStandardMaterial({ color: 0x0b1120, metalness: 0.5, roughness: 0.35 });
+      const glassMat = new T.MeshStandardMaterial({ color: 0x020617, metalness: 0.95, roughness: 0.08 });
+
+      // Main sculpted chassis
+      const base = new T.Mesh(new T.BoxGeometry(1.78, 0.44, 3.85), bodyMat);
+      base.position.y = 0.44; base.castShadow = true; g.add(base);
+
+      // Sleek nose wedge
+      const nose = new T.Mesh(new T.BoxGeometry(1.66, 0.28, 1.15), bodyMat);
+      nose.position.set(0, 0.36, -2.05); nose.rotation.x = 0.14; g.add(nose);
+
+      // Cockpit canopy
+      const cabin = new T.Mesh(new T.BoxGeometry(1.32, 0.42, 1.72), glassMat);
+      cabin.position.set(0, 0.80, -0.15); g.add(cabin);
+
+      // Carbon GT Spoiler Wing
+      const wing = new T.Mesh(new T.BoxGeometry(1.88, 0.08, 0.38), darkMat);
+      wing.position.set(0, 0.98, 1.76); g.add(wing);
+      [-0.62, 0.62].forEach(sx => {
+        const strut = new T.Mesh(new T.BoxGeometry(0.08, 0.36, 0.16), darkMat);
+        strut.position.set(sx, 0.78, 1.72); g.add(strut);
+      });
+
+      // Glowing LED Taillight bar
+      const tailMat = new T.MeshBasicMaterial({ color: isPlayer ? 0xff1e56 : 0xf43f5e });
+      const tailL = new T.Mesh(new T.BoxGeometry(0.56, 0.12, 0.08), tailMat);
+      tailL.position.set(-0.52, 0.52, 1.93); g.add(tailL);
+      const tailR = new T.Mesh(new T.BoxGeometry(0.56, 0.12, 0.08), tailMat);
+      tailR.position.set(0.52, 0.52, 1.93); g.add(tailR);
+
+      // Headlights
+      const headMat = new T.MeshBasicMaterial({ color: 0xe0f2fe });
+      [-0.55, 0.55].forEach(hx => {
+        const hl = new T.Mesh(new T.BoxGeometry(0.36, 0.1, 0.08), headMat);
+        hl.position.set(hx, 0.44, -2.52); g.add(hl);
+      });
+
+      // 4 Wide Wheels with Neon Rims
+      const wheelGeo = new T.CylinderGeometry(0.34, 0.34, 0.30, 14);
+      const wheelMat = new T.MeshStandardMaterial({ color: 0x090d16, roughness: 0.8 });
+      const rimMat = new T.MeshBasicMaterial({ color: isPlayer ? 0x38bdf8 : bodyColor });
+      [[-0.88, 1.2], [0.88, 1.2], [-0.88, -1.25], [0.88, -1.25]].forEach(([wx, wz]) => {
+        const w = new T.Mesh(wheelGeo, wheelMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(wx, 0.34, wz);
+        g.add(w);
+        const rm = new T.Mesh(new T.CylinderGeometry(0.18, 0.18, 0.32, 10), rimMat);
+        rm.rotation.z = Math.PI / 2;
+        rm.position.set(wx, 0.34, wz);
+        g.add(rm);
+      });
+
+      // Twin Plasma Exhaust Flames for player
+      if (isPlayer) {
+        const fGeo = new T.ConeGeometry(0.16, 1.25, 10);
+        const fMat = new T.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 });
+        flameL = new T.Mesh(fGeo, fMat);
+        flameL.rotation.x = Math.PI / 2;
+        flameL.position.set(-0.36, 0.32, 2.48);
+        flameL.visible = false;
+        g.add(flameL);
+
+        flameR = new T.Mesh(fGeo, fMat.clone());
+        flameR.rotation.x = Math.PI / 2;
+        flameR.position.set(0.36, 0.32, 2.48);
+        flameR.visible = false;
+        g.add(flameR);
+      }
+      return g;
+    }
+
+    function spawnSparks(x, y, z, colorHex, count = 14) {
+      if (!scene) return;
+      const sGeo = new THREE_REF.BoxGeometry(0.14, 0.14, 0.28);
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE_REF.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+        const m = new THREE_REF.Mesh(sGeo, mat);
+        m.position.set(x, y, z);
+        m.userData = {
+          vx: (Math.random() - 0.5) * 14,
+          vy: 2 + Math.random() * 8,
+          vz: 4 + Math.random() * 12,
+          life: 0.4 + Math.random() * 0.35
+        };
+        scene.add(m);
+        sparks.push(m);
+      }
+    }
+
+    function buildScene(canvas) {
+      const T = THREE_REF;
+      renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(canvas.width, canvas.height, false);
+      renderer.toneMapping = T.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.2;
+
+      scene = new T.Scene();
+      scene.background = new T.Color(0x0c0622);
+      scene.fog = new T.FogExp2(0x160936, 0.0095);
+
+      camera = new T.PerspectiveCamera(64, canvas.width / canvas.height, 0.1, 220);
+      camera.position.set(0, 3.6, 8.2);
+      camera.lookAt(0, 1.2, -16);
+
+      // Dramatic Cyber-Sunset Lighting
+      scene.add(new T.HemisphereLight(0xf472b6, 0x1e1b4b, 0.95));
+      const dir = new T.DirectionalLight(0xfef08a, 1.45);
+      dir.position.set(6, 18, 12);
+      scene.add(dir);
+
+      underLight = new T.PointLight(0x38bdf8, 2.2, 10);
+      underLight.position.set(0, 0.5, 0);
+      scene.add(underLight);
+
+      // Glowing Retro Sunset Sun on the horizon
+      const sun = new T.Mesh(
+        new T.CircleGeometry(24, 36),
+        new T.MeshBasicMaterial({ color: 0xf97316, fog: false })
+      );
+      sun.position.set(0, 18, -165);
+      scene.add(sun);
+
+      // Ground plane outside road
+      const ground = new T.Mesh(
+        new T.PlaneGeometry(240, 260),
+        new T.MeshStandardMaterial({ color: 0x0e0824, roughness: 0.95 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(0, -0.05, -90);
+      scene.add(ground);
+
+      // Reflective 3D Highway Asphalt
+      roadTex = makeRoadTexture();
+      roadMesh = new T.Mesh(
+        new T.PlaneGeometry(ROAD_HALF * 2, 240),
+        new T.MeshStandardMaterial({ map: roadTex, roughness: 0.35, metalness: 0.18 })
+      );
+      roadMesh.rotation.x = -Math.PI / 2;
+      roadMesh.position.set(0, 0, -95);
+      scene.add(roadMesh);
+
+      // Overhead Neon Highway Gantries/Arches rushing past!
+      arches = [];
+      const pillarMat = new T.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.3 });
+      for (let i = 0; i < 8; i++) {
+        const ag = new T.Group();
+        const neonCol = i % 2 === 0 ? 0x38bdf8 : 0xe879f9;
+        const pL = new T.Mesh(new T.BoxGeometry(0.45, 7.2, 0.45), pillarMat);
+        pL.position.set(-ROAD_HALF - 0.6, 3.6, 0); ag.add(pL);
+        const pR = new T.Mesh(new T.BoxGeometry(0.45, 7.2, 0.45), pillarMat);
+        pR.position.set(ROAD_HALF + 0.6, 3.6, 0); ag.add(pR);
+        const topBeam = new T.Mesh(new T.BoxGeometry(ROAD_HALF * 2 + 1.8, 0.36, 0.45), new T.MeshBasicMaterial({ color: neonCol }));
+        topBeam.position.set(0, 7.1, 0); ag.add(topBeam);
+        ag.position.z = -i * 28;
+        scene.add(ag);
+        arches.push(ag);
+      }
+
+      // Roadside Cyber City Skyscrapers
+      buildings = [];
+      for (let i = 0; i < 26; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const bw = 4 + (i * 3) % 7;
+        const bh = 10 + (i * 11) % 28;
+        const bd = 6 + (i * 5) % 8;
+        const bMat = new T.MeshStandardMaterial({
+          color: 0x120e2b, roughness: 0.7,
+          emissive: i % 3 === 0 ? 0x1e1b4b : 0x0b1229
+        });
+        const b = new T.Mesh(new T.BoxGeometry(bw, bh, bd), bMat);
+        // Neon roofline trim
+        const trim = new T.Mesh(
+          new T.BoxGeometry(bw + 0.15, 0.28, bd + 0.15),
+          new T.MeshBasicMaterial({ color: i % 2 === 0 ? 0x38bdf8 : 0xf472b6 })
+        );
+        trim.position.y = bh / 2;
+        b.add(trim);
+        b.position.set(side * (ROAD_HALF + 5.5 + (i % 4) * 2.5), bh / 2 - 0.1, -i * 8.5);
+        scene.add(b);
+        buildings.push(b);
+      }
+
+      // Hero Player Supercar
+      playerCar = buildSupercarMesh(0xfacc15, true);
+      scene.add(playerCar);
     }
 
     function activateNitro() {
       if (ended || nitroActive > 0 || nitroGauge < 30) return;
       if (!running) running = true;
-      nitroActive = 2.4 + (nitroGauge / 100) * 1.4;
+      nitroActive = 2.6 + (nitroGauge / 100) * 1.4;
       nitroGauge = 0;
-      camShake = 9;
-      playTone(260, 0.09, 'sawtooth', 0.14);
-      setTimeout(() => playTone(520, 0.14, 'triangle', 0.14), 70);
-      setTimeout(() => playTone(780, 0.22, 'sine', 0.15), 140);
-      addPopup('🔥 HYPER NITRO!!', W / 2, H * 0.44, '#38bdf8', 42);
+      camShake = 0.25;
+      playTone(260, 0.08, 'sawtooth', 0.14);
+      setTimeout(() => playTone(520, 0.14, 'triangle', 0.15), 65);
+      setTimeout(() => playTone(820, 0.22, 'sine', 0.15), 130);
+      showBanner('🔥 HYPER NITRO!!', '#38bdf8');
     }
 
-    function addPopup(text, x, y, color, size = 32) {
-      popups.push({ text, x, y, color, size, life: 1.05, maxLife: 1.05 });
-    }
-
-    function spawnSparks(x, y, color, count = 14) {
-      for (let i = 0; i < count; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const sp = 140 + Math.random() * 280;
-        sparks.push({
-          x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 70,
-          life: 0.35 + Math.random() * 0.35, maxLife: 0.7, col: color, r: 2.5 + Math.random() * 4
-        });
+    function updateHud() {
+      const lEl = root.querySelector('#rcLives');
+      const dEl = root.querySelector('#rcDist');
+      const spEl = root.querySelector('#rcSpeedHud');
+      const nBar = root.querySelector('#rcNitroBar');
+      const nBtn = root.querySelector('#rcNitroBtn');
+      if (lEl) lEl.textContent = lives > 0 ? '🛡️'.repeat(lives) : '💥';
+      if (dEl) dEl.textContent = `${Math.floor(dist)} / ${cfg().goal}m`;
+      if (spEl) spEl.textContent = `${Math.round(speed)} KM/H`;
+      if (nBar) {
+        const pct = nitroActive > 0 ? Math.min(100, (nitroActive / 3.8) * 100) : nitroGauge;
+        nBar.style.width = `${pct}%`;
+        nBar.style.background = nitroActive > 0 ? 'linear-gradient(90deg,#38bdf8,#e0f2fe)' : 'linear-gradient(90deg,#f59e0b,#fde047)';
       }
-    }
-
-    function resetGame(key) {
-      if (key) levelKey = key;
-      playerX = 0; steerVel = 0; steerInput = 0;
-      speed = 0; dist = 0; trackPos = 0;
-      lives = 3; nitroGauge = 50; nitroActive = 0; invuln = 0;
-      nearMissCombo = 0; camShake = 0; skyOffset = 0;
-      running = false; ended = false; won = false;
-      spawnT = 0.5; padT = 1.6;
-      rivals = []; pads = []; sparks = []; popups = []; speedLines = [];
-      holdLeft = false; holdRight = false; touchDragX = null;
-      renderShell();
-      if (!rafId) { lastTime = performance.now(); rafId = requestAnimationFrame(loop); }
+      if (nBtn) {
+        const ready = nitroGauge >= 30 && nitroActive <= 0;
+        nBtn.disabled = !ready && nitroActive <= 0;
+        nBtn.style.opacity = (ready || nitroActive > 0) ? '1' : '0.45';
+        nBtn.textContent = nitroActive > 0
+          ? `🔥 NITRO (${nitroActive.toFixed(1)}s)`
+          : (ready ? `⚡ NITRO 발사!` : `⚡ 충전 ${Math.floor(nitroGauge)}%`);
+      }
     }
 
     function finishRace(isWin) {
       ended = true; running = false; won = isWin;
       if (Math.floor(dist) > gameRecords.racingBest) { gameRecords.racingBest = Math.floor(dist); saveRecords(); }
-      if (isWin) playWinFanfare(); else playTone(145, 0.3, 'sawtooth', 0.14);
+      if (isWin) playWinFanfare(); else playTone(140, 0.3, 'sawtooth', 0.15);
       const box = root.querySelector('#rcResult');
       if (box) {
         box.innerHTML = `
           <div style="text-align:center; padding:14px; background:${isWin ? 'var(--gold-dim)' : 'rgba(217,72,88,0.16)'}; border:1px solid ${isWin ? 'var(--border-strong)' : 'rgba(217,72,88,0.45)'}; border-radius:12px; margin-top:12px;">
             <div style="font-size:17px; font-weight:900; color:${isWin ? 'var(--gold-light)' : '#ff9ca7'};">
-              ${isWin ? `🏁 ${cfg().goal}m 체커기 통과! 레전드 드라이버!` : `💥 엔진 정지! (${Math.floor(dist)}m / ${cfg().goal}m)`}
+              ${isWin ? `🏁 ${cfg().goal}m 체커기 통과! (테이크다운 ${takedowns}회)` : `💥 엔진 정지! (${Math.floor(dist)}m / ${cfg().goal}m)`}
             </div>
-            ${isWin ? buildAwardBar(`네온 호라이즌 3D ${cfg().name} 완주`) : ''}
+            ${isWin ? buildAwardBar(`APEX TURBO 3D ${cfg().name} 완주`) : ''}
             <button class="btn btn-primary btn-sm" id="rcRetry" style="margin-top:10px;">다시 달리기</button>
           </div>
         `;
@@ -1741,71 +1948,76 @@
       }
     }
 
-    function updateHud() {
-      const lEl = root.querySelector('#rcLives');
-      const dEl = root.querySelector('#rcDist');
-      const nBtn = root.querySelector('#rcNitroBtn');
-      if (lEl) lEl.textContent = lives > 0 ? '🛡️'.repeat(lives) : '💥';
-      if (dEl) dEl.textContent = `${Math.floor(dist)} / ${cfg().goal}m`;
-      if (nBtn) {
-        const ready = nitroGauge >= 30 && nitroActive <= 0;
-        nBtn.disabled = !ready && nitroActive <= 0;
-        nBtn.style.opacity = (ready || nitroActive > 0) ? '1' : '0.45';
-        nBtn.textContent = nitroActive > 0
-          ? `🔥 NITRO ON! (${nitroActive.toFixed(1)}s)`
-          : (ready ? `⚡ NITRO 발사! (${Math.floor(nitroGauge)}%)` : `⚡ NITRO 충전 ${Math.floor(nitroGauge)}%`);
-      }
+    function clearDynamicObjects() {
+      if (!scene) return;
+      [...rivals, ...ramps, ...orbs, ...sparks].forEach(item => scene.remove(item.mesh || item));
+      rivals = []; ramps = []; orbs = []; sparks = [];
+    }
+
+    function resetGame(key) {
+      if (key) levelKey = key;
+      clearDynamicObjects();
+      playerX = 0; playerY = 0; playerVy = 0; steerVel = 0; steerInput = 0;
+      speed = 0; dist = 0; lives = 3; nitroGauge = 55; nitroActive = 0; invuln = 0;
+      nearMissCombo = 0; takedowns = 0; camShake = 0;
+      running = false; ended = false; won = false;
+      spawnT = 0.5; rampT = 2.6; orbT = 1.4;
+      holdLeft = false; holdRight = false; touchDragX = null;
+      const res = root.querySelector('#rcResult');
+      if (res) res.innerHTML = '';
+      root.querySelectorAll('[data-rc-lvl]').forEach(b => b.classList.toggle('active', b.dataset.rcLvl === levelKey));
+      if (playerCar) { playerCar.position.set(0, 0, 0); playerCar.rotation.set(0, 0, 0); }
+      updateHud();
     }
 
     function step(dt) {
-      if (ended) return;
-      if (camShake > 0) camShake = Math.max(0, camShake - dt * 26);
+      if (ended || !scene) return;
+      const T = THREE_REF;
 
       if (running) {
-        const targetMax = nitroActive > 0 ? cfg().maxSpd * 1.38 : cfg().maxSpd;
-        const accel = nitroActive > 0 ? 340 : 145;
-        speed += (targetMax - speed) * Math.min(1, dt * (nitroActive > 0 ? 4.2 : 1.7));
-        if (speed < targetMax) speed = Math.min(targetMax, speed + accel * dt * 0.35);
+        const targetSpd = nitroActive > 0 ? cfg().maxSpd * 1.42 : cfg().maxSpd;
+        speed += (targetSpd - speed) * Math.min(1, dt * (nitroActive > 0 ? 4.5 : 1.9));
 
-        // Steering input (buttons + keyboard + drag)
         const dir = (holdRight ? 1 : 0) - (holdLeft ? 1 : 0);
         if (dir !== 0) steerInput = dir;
         else if (touchDragX === null) steerInput = 0;
 
-        // Centrifugal push on curves
-        const curCurve = getTrackCurve(trackPos);
-        const centrifugal = -curCurve * (speed / 340) * 0.24;
-        steerVel += (steerInput * 2.55 - steerVel) * Math.min(1, dt * 11);
-        playerX += (steerVel + centrifugal) * dt;
-        playerX = Math.max(-1.05, Math.min(1.05, playerX));
+        steerVel += (steerInput * 12.5 - steerVel) * Math.min(1, dt * 12);
+        playerX += steerVel * dt;
+        playerX = Math.max(-ROAD_HALF + 1.15, Math.min(ROAD_HALF - 1.15, playerX));
 
-        // Slight slowdown if riding on rumble shoulder
-        if (Math.abs(playerX) > 0.92 && nitroActive <= 0) {
-          speed = Math.max(120, speed - 160 * dt);
-          if (Math.random() < 0.5) spawnSparks(W / 2 + playerX * 190, H - 110, '#fbbf24', 2);
-        }
-
-        // Drift sparks when cornering hard
-        if (Math.abs(steerVel) > 1.35 && speed > 180 && Math.random() < 0.55) {
-          spawnSparks(W / 2 + playerX * 185 - Math.sign(steerVel) * 42, H - 105, '#fde047', 2);
-        }
-
-        // Advance world
-        const metersDt = (speed / 3.6) * dt * 0.62;
-        dist += metersDt;
-        trackPos += (speed / 12) * dt;
-        skyOffset -= curCurve * (speed / 280) * dt * 42;
-
-        if (nitroActive > 0) {
-          nitroActive = Math.max(0, nitroActive - dt);
-          // Hyper speed lines
-          if (Math.random() < 0.85) {
-            const ang = Math.random() * Math.PI * 2;
-            speedLines.push({ ang, dist: 60 + Math.random() * 140, len: 55 + Math.random() * 90, life: 0.22 });
+        // Jump physics!
+        if (playerY > 0 || playerVy !== 0) {
+          playerY += playerVy * dt;
+          playerVy -= 24 * dt;
+          if (playerY <= 0) {
+            playerY = 0; playerVy = 0;
+            camShake = 0.14;
+            spawnSparks(playerX, 0.2, 1.4, 0x38bdf8, 10);
           }
-        } else {
-          nitroGauge = Math.min(100, nitroGauge + dt * 5.5);
         }
+
+        // Drift sparks on sharp steering
+        if (playerY === 0 && Math.abs(steerVel) > 7.5 && speed > 180 && Math.random() < 0.65) {
+          spawnSparks(playerX - Math.sign(steerVel) * 0.75, 0.15, 1.6, 0xfde047, 2);
+        }
+
+        const worldDz = (speed / 3.6) * dt * 0.85;
+        dist += worldDz * 0.75;
+        if (roadTex) roadTex.offset.y += worldDz * 0.055;
+
+        // Scroll arches & buildings
+        arches.forEach(a => {
+          a.position.z += worldDz;
+          if (a.position.z > 14) a.position.z -= 8 * 28;
+        });
+        buildings.forEach(b => {
+          b.position.z += worldDz;
+          if (b.position.z > 16) b.position.z -= 26 * 8.5;
+        });
+
+        if (nitroActive > 0) nitroActive = Math.max(0, nitroActive - dt);
+        else nitroGauge = Math.min(100, nitroGauge + dt * 5.8);
         if (invuln > 0) invuln = Math.max(0, invuln - dt);
 
         if (dist >= cfg().goal) {
@@ -1815,526 +2027,213 @@
           return;
         }
 
-        // Spawn rival supercars
+        // Spawn 3D Rival Supercars
         spawnT -= dt;
         if (spawnT <= 0) {
-          spawnT = cfg().spawnRate * (0.72 + Math.random() * 0.56);
-          const lanes = [-0.66, -0.22, 0.22, 0.66];
-          const laneX = lanes[Math.floor(Math.random() * lanes.length)];
-          const pal = RIVAL_PALETTE[Math.floor(Math.random() * RIVAL_PALETTE.length)];
+          spawnT = cfg().spawnRate * (0.72 + Math.random() * 0.52);
+          const lx = LANES[Math.floor(Math.random() * LANES.length)];
+          const col = RIVAL_COLORS[Math.floor(Math.random() * RIVAL_COLORS.length)];
+          const mesh = buildSupercarMesh(col, false);
+          mesh.position.set(lx, 0, -145);
+          scene.add(mesh);
           rivals.push({
-            x: laneX,
-            z: 1.0, // 1.0 = horizon, 0.0 = player bumper
-            spd: cfg().maxSpd * (0.45 + Math.random() * 0.22),
-            pal,
-            passed: false,
-            smashed: false,
-            flyVx: 0, flyVy: 0, flyRot: 0
+            mesh, x: lx, z: -145,
+            spd: cfg().rivalSpd * (0.8 + Math.random() * 0.35),
+            passed: false, smashed: false, vx: 0, vy: 0, vz: 0
           });
         }
 
-        // Spawn glowing road boost pads
-        padT -= dt;
-        if (padT <= 0) {
-          padT = 2.6 + Math.random() * 2.1;
-          const lanes = [-0.62, -0.2, 0.2, 0.62];
-          pads.push({ x: lanes[Math.floor(Math.random() * lanes.length)], z: 1.0, taken: false });
+        // Spawn 3D Glowing Jump Ramps!
+        rampT -= dt;
+        if (rampT <= 0) {
+          rampT = 4.2 + Math.random() * 3.0;
+          const lx = LANES[Math.floor(Math.random() * LANES.length)];
+          const rMesh = new T.Mesh(
+            new T.BoxGeometry(2.1, 0.55, 5.2),
+            new T.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, roughness: 0.25, metalness: 0.6 })
+          );
+          rMesh.rotation.x = 0.14;
+          rMesh.position.set(lx, 0.22, -145);
+          scene.add(rMesh);
+          ramps.push({ mesh: rMesh, x: lx, z: -145, used: false });
         }
 
-        // Move rivals & check near-miss / collision
-        for (const r of rivals) {
+        // Spawn Floating 3D Nitro Orbs
+        orbT -= dt;
+        if (orbT <= 0) {
+          orbT = 2.0 + Math.random() * 1.8;
+          const lx = LANES[Math.floor(Math.random() * LANES.length)];
+          const oMesh = new T.Mesh(
+            new T.OctahedronGeometry(0.55, 0),
+            new T.MeshBasicMaterial({ color: 0x38bdf8 })
+          );
+          oMesh.position.set(lx, 0.9, -145);
+          scene.add(oMesh);
+          orbs.push({ mesh: oMesh, x: lx, z: -145, taken: false });
+        }
+
+        // Update Rivals
+        for (let i = rivals.length - 1; i >= 0; i--) {
+          const r = rivals[i];
           if (r.smashed) {
-            r.x += r.flyVx * dt;
-            r.z += r.flyVy * dt;
-            r.flyRot += dt * 11;
+            r.mesh.position.x += r.vx * dt;
+            r.mesh.position.y += r.vy * dt;
+            r.mesh.position.z += r.vz * dt;
+            r.vy -= 18 * dt;
+            r.mesh.rotation.x += dt * 7;
+            r.mesh.rotation.z += dt * 9;
+            if (r.mesh.position.y < -4 || r.mesh.position.z > 20) {
+              scene.remove(r.mesh);
+              rivals.splice(i, 1);
+            }
             continue;
           }
-          const relSpd = Math.max(40, speed - r.spd);
-          r.z -= (relSpd / 520) * dt;
+          const relDz = Math.max(12, (speed - r.spd) / 3.6) * dt * 0.95;
+          r.z += relDz;
+          r.mesh.position.z = r.z;
 
-          // Collision zone at player bumper (z in [0.02, 0.12])
-          if (r.z < 0.12 && r.z > 0.01) {
+          // Collision / Near-Miss check near player z = 0
+          if (r.z > -3.1 && r.z < 2.9 && playerY < 1.35) {
             const dx = Math.abs(r.x - playerX);
-            if (dx < 0.30) {
+            if (dx < 1.55) {
               if (nitroActive > 0) {
-                // SMASH rival car flying!
+                // TAKEDOWN!!
                 r.smashed = true;
-                r.flyVx = (r.x >= playerX ? 1 : -1) * 3.8;
-                r.flyVy = 1.6;
-                camShake = 8;
-                playTone(620, 0.08, 'square', 0.13);
-                spawnSparks(W / 2 + r.x * 190, H - 165, '#38bdf8', 20);
-                addPopup('💥 SMASH! +15m', W / 2, H * 0.48, '#7dd3fc', 34);
-                dist = Math.min(cfg().goal, dist + 15);
+                r.vx = (r.x >= playerX ? 1 : -1) * 18;
+                r.vy = 11;
+                r.vz = -14;
+                takedowns += 1;
+                dist = Math.min(cfg().goal, dist + 20);
+                camShake = 0.32;
+                playTone(620, 0.08, 'square', 0.14);
+                spawnSparks(r.x, 0.8, r.z, 0x38bdf8, 22);
+                showBanner('💥 TAKEDOWN! +20m', '#38bdf8');
               } else if (invuln <= 0) {
-                // Player hit!
                 lives -= 1;
-                invuln = 1.5;
+                invuln = 1.6;
                 nearMissCombo = 0;
-                speed *= 0.55;
-                camShake = 14;
-                r.z = -0.3;
-                playTone(135, 0.22, 'sawtooth', 0.16);
-                spawnSparks(W / 2 + playerX * 190, H - 150, '#fb7185', 24);
-                addPopup('💥 CRASH!', W / 2, H * 0.52, '#fda4af', 38);
+                speed *= 0.52;
+                camShake = 0.42;
+                r.z = 25;
+                playTone(130, 0.22, 'sawtooth', 0.16);
+                spawnSparks(playerX, 0.7, -1, 0xfb7185, 24);
+                showBanner('💥 CRASH!', '#fda4af');
                 if (lives <= 0) {
                   updateHud();
                   finishRace(false);
                   return;
                 }
               }
-            } else if (!r.passed && dx < 0.54 && r.z < 0.06) {
-              // NEAR MISS BONUS!
+            } else if (!r.passed && dx < 2.85 && r.z > 0.5) {
               r.passed = true;
               nearMissCombo += 1;
-              const gain = Math.min(34, 16 + nearMissCombo * 4);
+              const gain = Math.min(35, 16 + nearMissCombo * 4);
               nitroGauge = Math.min(100, nitroGauge + gain);
-              playTone(680 + nearMissCombo * 60, 0.07, 'sine', 0.12);
-              addPopup(`⚡ NEAR MISS x${nearMissCombo}! +${gain}%`, W / 2, H * 0.42, '#fde047', 30);
+              playTone(680 + nearMissCombo * 55, 0.07, 'sine', 0.12);
+              showBanner(`⚡ NEAR MISS x${nearMissCombo}! +${gain}%`, '#fde047');
             }
           }
+          if (r.z > 16) { scene.remove(r.mesh); rivals.splice(i, 1); }
         }
-        rivals = rivals.filter(r => r.z > -0.25 && r.z < 1.8 && Math.abs(r.x) < 3.5);
 
-        // Move boost pads
-        for (const p of pads) {
-          p.z -= (speed / 440) * dt;
-          if (!p.taken && p.z < 0.11 && p.z > 0.01 && Math.abs(p.x - playerX) < 0.34) {
-            p.taken = true;
-            nitroGauge = Math.min(100, nitroGauge + 38);
-            speed = Math.min(cfg().maxSpd * 1.25, speed + 55);
-            playTone(840, 0.09, 'triangle', 0.14);
-            spawnSparks(W / 2 + playerX * 185, H - 135, '#38bdf8', 16);
-            addPopup('⚡ TURBO CHARGE +38%', W / 2, H * 0.48, '#38bdf8', 30);
+        // Update Jump Ramps
+        for (let i = ramps.length - 1; i >= 0; i--) {
+          const rp = ramps[i];
+          rp.z += worldDz;
+          rp.mesh.position.z = rp.z;
+          if (!rp.used && rp.z > -2.5 && rp.z < 2.2 && Math.abs(rp.x - playerX) < 1.65 && playerY < 0.8) {
+            rp.used = true;
+            playerVy = 11.2;
+            nitroGauge = Math.min(100, nitroGauge + 32);
+            speed = Math.min(cfg().maxSpd * 1.3, speed + 45);
+            playTone(540, 0.08, 'triangle', 0.14);
+            setTimeout(() => playTone(880, 0.14, 'sine', 0.14), 70);
+            showBanner('🚀 MEGA JUMP! +32% NITRO', '#7dd3fc');
+          }
+          if (rp.z > 16) { scene.remove(rp.mesh); ramps.splice(i, 1); }
+        }
+
+        // Update Nitro Orbs
+        for (let i = orbs.length - 1; i >= 0; i--) {
+          const o = orbs[i];
+          o.z += worldDz;
+          o.mesh.position.z = o.z;
+          o.mesh.rotation.y += dt * 4.5;
+          if (!o.taken && o.z > -2.2 && o.z < 2.2 && Math.abs(o.x - playerX) < 1.65) {
+            o.taken = true;
+            nitroGauge = Math.min(100, nitroGauge + 26);
+            playTone(900, 0.08, 'sine', 0.13);
+            spawnSparks(o.x, 0.9, o.z, 0x38bdf8, 12);
+            showBanner('⚡ NITRO +26%', '#38bdf8');
+            scene.remove(o.mesh);
+            orbs.splice(i, 1);
+            continue;
+          }
+          if (o.z > 16) { scene.remove(o.mesh); orbs.splice(i, 1); }
+        }
+      }
+
+      // Update Player Supercar Transform & Flames
+      if (playerCar) {
+        playerCar.position.set(playerX, playerY, 0);
+        playerCar.rotation.y = -steerVel * 0.022;
+        playerCar.rotation.z = -steerVel * 0.018;
+        playerCar.rotation.x = playerY > 0 ? Math.max(-0.22, Math.min(0.28, playerVy * 0.032)) : 0;
+        playerCar.visible = !(invuln > 0 && Math.floor(invuln * 16) % 2 === 0);
+        if (flameL && flameR) {
+          const showF = running && (nitroActive > 0 || speed > 210);
+          flameL.visible = showF; flameR.visible = showF;
+          if (showF) {
+            const sc = nitroActive > 0 ? (1.4 + Math.random() * 0.9) : (0.45 + Math.random() * 0.35);
+            flameL.scale.set(1, sc, 1); flameR.scale.set(1, sc, 1);
+            const fCol = nitroActive > 0 ? 0x38bdf8 : 0xfbbf24;
+            flameL.material.color.setHex(fCol); flameR.material.color.setHex(fCol);
           }
         }
-        pads = pads.filter(p => p.z > -0.15 && !p.taken);
+      }
+      if (underLight) {
+        underLight.position.set(playerX, 0.6 + playerY, 0.2);
+        underLight.color.setHex(nitroActive > 0 ? 0x38bdf8 : 0xfacc15);
       }
 
-      sparks.forEach(s => { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 420 * dt; s.life -= dt; });
-      sparks = sparks.filter(s => s.life > 0);
-      popups.forEach(p => { p.y -= 55 * dt; p.life -= dt; });
-      popups = popups.filter(p => p.life > 0);
-      speedLines.forEach(l => { l.dist += 950 * dt; l.life -= dt; });
-      speedLines = speedLines.filter(l => l.life > 0);
+      // Dynamic Chase Camera with FOV Warp & Banking!
+      const targetFov = nitroActive > 0 ? 86 : (64 + (speed / 380) * 10);
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+      camera.updateProjectionMatrix();
+      camera.position.x += (playerX * 0.72 - camera.position.x) * Math.min(1, dt * 7);
+      camera.position.y += (3.55 + playerY * 0.65 - camera.position.y) * Math.min(1, dt * 7);
+      if (camShake > 0.01) {
+        camera.position.x += (Math.random() - 0.5) * camShake;
+        camera.position.y += (Math.random() - 0.5) * camShake;
+        camShake = Math.max(0, camShake - dt * 1.6);
+      }
+      camera.lookAt(playerX * 0.42, 1.15 + playerY * 0.35, -18);
+
+      // Update 3D Sparks
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.userData.life -= dt;
+        if (s.userData.life <= 0) {
+          scene.remove(s);
+          s.material.dispose();
+          sparks.splice(i, 1);
+        } else {
+          s.position.x += s.userData.vx * dt;
+          s.position.y += s.userData.vy * dt;
+          s.position.z += s.userData.vz * dt;
+          s.userData.vy -= 18 * dt;
+          s.material.opacity = Math.min(1, s.userData.life * 2);
+        }
+      }
 
       updateHud();
-    }
-
-    function drawSupercarRear(c, cx, cy, scale, pal, tilt, isPlayer) {
-      c.save();
-      c.translate(cx, cy);
-      c.scale(scale, scale);
-      c.rotate(tilt);
-      if (isPlayer && invuln > 0 && Math.floor(invuln * 14) % 2 === 0) c.globalAlpha = 0.45;
-
-      // Ground ambient shadow
-      c.fillStyle = 'rgba(0,0,0,0.62)';
-      c.beginPath(); c.ellipse(0, 34, 86, 20, 0, 0, Math.PI * 2); c.fill();
-
-      // Rear wide tires
-      c.fillStyle = '#090d16';
-      c.beginPath(); c.roundRect(-78, -2, 26, 40, 6); c.fill();
-      c.beginPath(); c.roundRect(52, -2, 26, 40, 6); c.fill();
-
-      // Lower diffuser + twin exhaust pipes
-      c.fillStyle = '#111827';
-      c.beginPath(); c.roundRect(-64, 14, 128, 22, 8); c.fill();
-      c.fillStyle = '#475569';
-      c.beginPath(); c.arc(-28, 27, 7, 0, Math.PI * 2); c.arc(28, 27, 7, 0, Math.PI * 2); c.fill();
-
-      // Exhaust flames on player
-      if (isPlayer && running) {
-        const flH = nitroActive > 0 ? (34 + Math.random() * 24) : (speed > 200 ? 10 + Math.random() * 8 : 0);
-        if (flH > 0) {
-          [-28, 28].forEach(ex => {
-            const fg = c.createLinearGradient(ex, 28, ex, 28 + flH);
-            fg.addColorStop(0, '#ffffff');
-            fg.addColorStop(0.35, nitroActive > 0 ? '#38bdf8' : '#fbbf24');
-            fg.addColorStop(1, 'rgba(56,189,248,0)');
-            c.fillStyle = fg;
-            c.beginPath();
-            c.moveTo(ex - 8, 28); c.lineTo(ex + 8, 28); c.lineTo(ex, 28 + flH);
-            c.closePath(); c.fill();
-          });
-        }
-      }
-
-      // Sculpted lower widebody chassis
-      const bodyGrad = c.createLinearGradient(0, -34, 0, 24);
-      bodyGrad.addColorStop(0, pal.body);
-      bodyGrad.addColorStop(1, pal.dark);
-      c.fillStyle = bodyGrad;
-      c.beginPath();
-      c.moveTo(-74, 16); c.lineTo(-68, -12); c.lineTo(-46, -24);
-      c.lineTo(46, -24); c.lineTo(68, -12); c.lineTo(74, 16);
-      c.closePath(); c.fill();
-
-      // Cabin greenhouse & glossy rear windshield
-      c.fillStyle = '#0f172a';
-      c.beginPath();
-      c.moveTo(-48, -22); c.lineTo(-34, -48); c.lineTo(34, -48); c.lineTo(48, -22);
-      c.closePath(); c.fill();
-      // Windshield reflection
-      const wRef = c.createLinearGradient(-30, -48, 25, -22);
-      wRef.addColorStop(0, 'rgba(255,255,255,0.34)');
-      wRef.addColorStop(0.5, 'rgba(56,189,248,0.12)');
-      wRef.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = wRef;
-      c.beginPath();
-      c.moveTo(-40, -24); c.lineTo(-29, -45); c.lineTo(14, -45); c.lineTo(4, -24);
-      c.closePath(); c.fill();
-
-      // Racing carbon spoiler wing
-      c.fillStyle = '#090d16';
-      c.fillRect(-44, -30, 7, 14);
-      c.fillRect(37, -30, 7, 14);
-      c.fillStyle = '#1e293b';
-      c.beginPath(); c.roundRect(-72, -37, 144, 10, 4); c.fill();
-      c.fillStyle = pal.glow;
-      c.fillRect(-68, -36, 136, 2.5);
-
-      // Iconic LED Cyber Tail-Light Strip
-      c.save();
-      c.shadowColor = isPlayer ? '#ff2a5f' : '#f43f5e';
-      c.shadowBlur = 14;
-      c.fillStyle = isPlayer ? '#ff2a5f' : '#fb7185';
-      c.beginPath(); c.roundRect(-62, -6, 38, 10, 4); c.fill();
-      c.beginPath(); c.roundRect(24, -6, 38, 10, 4); c.fill();
-      c.fillStyle = '#fff1f2';
-      c.fillRect(-56, -3, 26, 3.5);
-      c.fillRect(30, -3, 26, 3.5);
-      c.restore();
-
-      // License plate / rear badge
-      c.fillStyle = '#020617';
-      c.fillRect(-16, -2, 32, 12);
-      c.fillStyle = '#fde047';
-      c.font = '900 8px system-ui, sans-serif';
-      c.textAlign = 'center';
-      c.fillText(isPlayer ? 'APPA' : 'GT', 0, 7);
-
-      c.restore();
-    }
-
-    function drawPalmOrPost(c, x, y, scale, side, isArch) {
-      if (scale < 0.04) return;
-      c.save();
-      c.translate(x, y);
-      c.scale(scale, scale);
-      if (isArch) {
-        // Neon highway light post
-        c.fillStyle = '#1e293b';
-        c.fillRect(-6, -180, 12, 180);
-        c.fillStyle = '#38bdf8';
-        c.shadowColor = '#38bdf8'; c.shadowBlur = 14;
-        c.fillRect(side < 0 ? -4 : -48, -180, 52, 9);
-      } else {
-        // Stylized OutRun Neon Palm Tree
-        c.strokeStyle = '#1e1b4b';
-        c.lineWidth = 14;
-        c.lineCap = 'round';
-        c.beginPath();
-        c.moveTo(0, 0);
-        c.quadraticCurveTo(side * 12, -90, side * 26, -175);
-        c.stroke();
-
-        const tx = side * 26, ty = -175;
-        const fronds = [-2.5, -1.9, -1.2, -0.4, 0.3, 0.9];
-        c.strokeStyle = '#c026d3';
-        c.lineWidth = 8;
-        fronds.forEach(a => {
-          c.beginPath();
-          c.moveTo(tx, ty);
-          c.quadraticCurveTo(tx + Math.cos(a) * 42, ty + Math.sin(a) * 32 - 14, tx + Math.cos(a) * 76, ty + Math.sin(a) * 48 + 26);
-          c.stroke();
-        });
-      }
-      c.restore();
-    }
-
-    function draw() {
-      const cv = root.querySelector('#rcCanvas');
-      if (!cv) return;
-      const c = cv.getContext('2d');
-      c.save();
-      if (camShake > 0.2) {
-        c.translate((Math.random() - 0.5) * camShake * 1.5, (Math.random() - 0.5) * camShake * 1.5);
-      }
-
-      // 1. Sunset-to-Neon Cyber Sky
-      const sky = c.createLinearGradient(0, 0, 0, HORIZON + 20);
-      sky.addColorStop(0, '#07041c');
-      sky.addColorStop(0.45, '#1e1048');
-      sky.addColorStop(0.78, '#7e22ce');
-      sky.addColorStop(1, '#f97316');
-      c.fillStyle = sky;
-      c.fillRect(0, 0, W, HORIZON + 24);
-
-      // Stars in upper sky
-      c.fillStyle = 'rgba(255,255,255,0.65)';
-      for (let i = 0; i < 28; i++) {
-        const sx = ((i * 97 + skyOffset * 0.15) % W + W) % W;
-        const sy = 16 + (i * 53) % 135;
-        c.fillRect(sx, sy, 2.2, 2.2);
-      }
-
-      // Glowing Retro-Modern Sunset Sun
-      const sunX = W * 0.5 + ((skyOffset * 0.25) % 140);
-      const sunY = HORIZON - 54;
-      const sunGlow = c.createRadialGradient(sunX, sunY, 12, sunX, sunY, 150);
-      sunGlow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
-      sunGlow.addColorStop(0.45, 'rgba(249, 115, 22, 0.55)');
-      sunGlow.addColorStop(1, 'rgba(249, 115, 22, 0)');
-      c.fillStyle = sunGlow;
-      c.beginPath(); c.arc(sunX, sunY, 150, 0, Math.PI * 2); c.fill();
-
-      const sunGrad = c.createLinearGradient(sunX, sunY - 76, sunX, sunY + 76);
-      sunGrad.addColorStop(0, '#fef08a');
-      sunGrad.addColorStop(0.55, '#fb923c');
-      sunGrad.addColorStop(1, '#ec4899');
-      c.fillStyle = sunGrad;
-      c.beginPath(); c.arc(sunX, sunY, 74, 0, Math.PI * 2); c.fill();
-      // Sun horizontal scan stripes
-      c.fillStyle = '#4c1d95';
-      for (let sy = sunY + 12; sy < sunY + 74; sy += 13) {
-        c.fillRect(sunX - 78, sy, 156, 3 + (sy - sunY) * 0.05);
-      }
-
-      // Parallax Distant Mountains & Neon City Skyline
-      c.fillStyle = '#140c2e';
-      c.beginPath();
-      c.moveTo(0, HORIZON + 8);
-      for (let x = 0; x <= W; x += 36) {
-        const m = Math.abs(Math.sin((x - skyOffset * 0.45) * 0.008)) * 68 + Math.abs(Math.cos((x - skyOffset * 0.45) * 0.019)) * 28;
-        c.lineTo(x, HORIZON - m + 6);
-      }
-      c.lineTo(W, HORIZON + 8);
-      c.closePath(); c.fill();
-
-      // City silhouette towers
-      c.fillStyle = '#09061a';
-      for (let i = -2; i < 18; i++) {
-        const bx = ((i * 52 + skyOffset * 0.7) % (W + 104) + (W + 104)) % (W + 104) - 52;
-        const bh = 24 + ((i * 37) % 58);
-        c.fillRect(bx, HORIZON - bh + 6, 34, bh);
-        c.fillStyle = i % 2 === 0 ? 'rgba(56,189,248,0.45)' : 'rgba(244,114,182,0.45)';
-        c.fillRect(bx + 6, HORIZON - bh + 14, 6, 6);
-        c.fillRect(bx + 20, HORIZON - bh + 24, 6, 6);
-        c.fillStyle = '#09061a';
-      }
-
-      // 2. 3D Projected Curving & Rolling Road
-      const segs = [];
-      let curveAccum = 0;
-      let dxAccum = 0;
-      const baseSegIdx = Math.floor(trackPos);
-      const frac = trackPos - baseSegIdx;
-
-      for (let i = 0; i <= ROAD_SEGS; i++) {
-        // t = 0 (bottom/near) -> 1 (horizon/far)
-        const depth = (i + (1 - frac)) / ROAD_SEGS;
-        const zInv = 1 / (0.065 + depth * 1.65); // perspective scale
-        const segWorld = trackPos + i * 1.1;
-        const cVal = getTrackCurve(segWorld);
-        curveAccum += cVal * 0.085;
-        dxAccum += curveAccum;
-
-        const hill = getTrackHill(segWorld) * depth * 1.8;
-        const y = HORIZON + (H - HORIZON) * Math.pow(1 - depth, 1.82) - hill;
-        const roadHalfW = (W * 0.46) * Math.pow(1 - depth, 1.55) + 14;
-        const cx = W * 0.5 - playerX * roadHalfW * 0.82 + dxAccum * Math.pow(depth, 1.45) * 4.5;
-        segs.push({ cx, y, hw: roadHalfW, depth, worldIdx: baseSegIdx + i, scale: zInv * 0.085 });
-      }
-
-      // Draw ground + road strips from horizon (far) to bottom (near)
-      for (let i = ROAD_SEGS - 1; i >= 0; i--) {
-        const a = segs[i + 1]; // far
-        const b = segs[i];     // near
-        if (b.y <= a.y) continue;
-        const stripe = Math.floor(b.worldIdx / 3) % 2 === 0;
-
-        // Ground terrain
-        c.fillStyle = stripe ? '#170f30' : '#120b26';
-        c.fillRect(0, a.y, W, b.y - a.y + 1.5);
-
-        // Rumble curbs (red & white neon)
-        const curbA = a.hw * 1.13, curbB = b.hw * 1.13;
-        c.fillStyle = stripe ? '#f43f5e' : '#f8fafc';
-        c.beginPath();
-        c.moveTo(a.cx - curbA, a.y); c.lineTo(a.cx + curbA, a.y);
-        c.lineTo(b.cx + curbB, b.y + 1); c.lineTo(b.cx - curbB, b.y + 1);
-        c.closePath(); c.fill();
-
-        // Asphalt surface
-        c.fillStyle = stripe ? '#1e293b' : '#182234';
-        c.beginPath();
-        c.moveTo(a.cx - a.hw, a.y); c.lineTo(a.cx + a.hw, a.y);
-        c.lineTo(b.cx + b.hw, b.y + 1); c.lineTo(b.cx - b.hw, b.y + 1);
-        c.closePath(); c.fill();
-
-        // Neon cyan edge rails
-        c.strokeStyle = nitroActive > 0 ? '#38bdf8' : 'rgba(56,189,248,0.55)';
-        c.lineWidth = Math.max(1.5, 4 * (1 - b.depth));
-        c.beginPath();
-        c.moveTo(a.cx - a.hw, a.y); c.lineTo(b.cx - b.hw, b.y);
-        c.moveTo(a.cx + a.hw, a.y); c.lineTo(b.cx + b.hw, b.y);
-        c.stroke();
-
-        // 4-lane dashed markers
-        if (stripe) {
-          c.strokeStyle = 'rgba(248, 250, 252, 0.42)';
-          c.lineWidth = Math.max(1, 3.5 * (1 - b.depth));
-          [-0.5, 0, 0.5].forEach(fracL => {
-            c.beginPath();
-            c.moveTo(a.cx + a.hw * fracL, a.y);
-            c.lineTo(b.cx + b.hw * fracL, b.y);
-            c.stroke();
-          });
-        }
-
-        // Roadside palm trees & neon lampposts every 8 segments
-        if (b.worldIdx % 8 === 0) {
-          const propScale = Math.pow(1 - b.depth, 1.45) * 1.15;
-          const isArch = (b.worldIdx % 16 === 0);
-          drawPalmOrPost(c, b.cx - b.hw * 1.38, b.y, propScale, -1, isArch);
-          drawPalmOrPost(c, b.cx + b.hw * 1.38, b.y, propScale, 1, isArch);
-        }
-      }
-
-      // Helper: project a road entity at normalized z in [0, 1] and lane x in [-1, 1]
-      function roadPt(rx, rz) {
-        const idx = Math.max(0, Math.min(ROAD_SEGS - 1, Math.floor(rz * (ROAD_SEGS - 1))));
-        const s = segs[idx];
-        return { x: s.cx + rx * s.hw * 0.88, y: s.y, scale: Math.pow(1 - s.depth, 1.45) };
-      }
-
-      // 3. Draw Boost Pads on road
-      pads.forEach(p => {
-        const pt = roadPt(p.x, p.z);
-        const pw = 66 * pt.scale, ph = 28 * pt.scale;
-        if (pw < 4) return;
-        c.save();
-        c.translate(pt.x, pt.y);
-        c.shadowColor = '#38bdf8'; c.shadowBlur = 16;
-        c.fillStyle = 'rgba(56, 189, 248, 0.72)';
-        c.beginPath();
-        c.moveTo(0, -ph); c.lineTo(pw * 0.6, ph * 0.4); c.lineTo(0, 0); c.lineTo(-pw * 0.6, ph * 0.4);
-        c.closePath(); c.fill();
-        c.restore();
-      });
-
-      // 4. Draw Rivals sorted far-to-near
-      const sortedRivals = [...rivals].sort((a, b) => b.z - a.z);
-      sortedRivals.forEach(r => {
-        const pt = roadPt(r.x, Math.max(0, Math.min(1, r.z)));
-        const sc = Math.max(0.08, pt.scale * 1.05);
-        drawSupercarRear(c, pt.x, pt.y - 24 * sc, sc, r.pal, r.smashed ? r.flyRot : 0, false);
-      });
-
-      // 5. Player Supercar (Hero!)
-      const pPt = roadPt(playerX, 0.05);
-      const bounce = running ? Math.sin(trackPos * 1.8) * 1.8 : 0;
-      const heroPal = nitroActive > 0
-        ? { body: '#38bdf8', dark: '#1d4ed8', glow: '#e0f2fe' }
-        : { body: '#facc15', dark: '#b45309', glow: '#fef08a' };
-      drawSupercarRear(c, W * 0.5 + playerX * 38, H - 122 + bounce, 1.18, heroPal, steerVel * 0.065, true);
-
-      // 6. Hyper Nitro Radial Speed Lines
-      speedLines.forEach(l => {
-        c.save();
-        c.strokeStyle = `rgba(125, 211, 252, ${l.life * 2.8})`;
-        c.lineWidth = 3;
-        const x1 = W / 2 + Math.cos(l.ang) * l.dist;
-        const y1 = HORIZON + 50 + Math.sin(l.ang) * l.dist;
-        const x2 = W / 2 + Math.cos(l.ang) * (l.dist + l.len);
-        const y2 = HORIZON + 50 + Math.sin(l.ang) * (l.dist + l.len);
-        c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
-        c.restore();
-      });
-
-      // Sparks & Popups
-      sparks.forEach(s => {
-        c.globalAlpha = Math.max(0, s.life / s.maxLife);
-        c.fillStyle = s.col;
-        c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI * 2); c.fill();
-      });
-      c.globalAlpha = 1;
-
-      popups.forEach(p => {
-        c.save();
-        c.globalAlpha = Math.min(1, (p.life / p.maxLife) * 1.5);
-        c.font = `900 ${p.size}px system-ui, sans-serif`;
-        c.textAlign = 'center';
-        c.lineWidth = 6; c.strokeStyle = 'rgba(0,0,0,0.85)';
-        c.strokeText(p.text, p.x, p.y);
-        c.fillStyle = p.color;
-        c.fillText(p.text, p.x, p.y);
-        c.restore();
-      });
-
-      // 7. Sleek Digital Racing Cockpit HUD
-      // Top distance progress bar
-      c.fillStyle = 'rgba(6, 10, 24, 0.82)';
-      c.strokeStyle = 'rgba(212,175,55,0.55)';
-      c.lineWidth = 2;
-      c.beginPath(); c.roundRect(24, 16, W - 48, 54, 14); c.fill(); c.stroke();
-
-      const prog = Math.min(1, dist / cfg().goal);
-      c.fillStyle = 'rgba(255,255,255,0.1)';
-      c.beginPath(); c.roundRect(42, 42, W - 156, 14, 7); c.fill();
-      const pg = c.createLinearGradient(42, 0, W - 114, 0);
-      pg.addColorStop(0, '#38bdf8'); pg.addColorStop(0.5, '#c084fc'); pg.addColorStop(1, '#facc15');
-      c.fillStyle = pg;
-      c.beginPath(); c.roundRect(42, 42, Math.max(12, (W - 156) * prog), 14, 7); c.fill();
-
-      c.fillStyle = '#f8fafc'; c.font = '800 14px system-ui, sans-serif'; c.textAlign = 'left';
-      c.fillText(`🏁 ${Math.floor(dist)}m / ${cfg().goal}m`, 44, 35);
-      c.textAlign = 'right';
-      c.fillStyle = '#fde047';
-      c.fillText(`${Math.round(prog * 100)}%`, W - 42, 54);
-
-      // Speedometer & Nitro Gauge (bottom corners)
-      c.fillStyle = 'rgba(6, 10, 24, 0.82)';
-      c.beginPath(); c.roundRect(22, H - 82, 162, 62, 14); c.fill();
-      c.fillStyle = nitroActive > 0 ? '#38bdf8' : '#fef08a';
-      c.font = '900 32px system-ui, sans-serif'; c.textAlign = 'left';
-      c.fillText(`${Math.round(speed)}`, 36, H - 36);
-      c.fillStyle = '#94a3b8'; c.font = '800 13px system-ui, sans-serif';
-      c.fillText('KM/H', 112, H - 38);
-
-      // Nitro Bar (bottom right)
-      c.fillStyle = 'rgba(6, 10, 24, 0.82)';
-      c.beginPath(); c.roundRect(W - 210, H - 82, 188, 62, 14); c.fill();
-      c.fillStyle = nitroActive > 0 ? '#38bdf8' : '#e2e8f0';
-      c.font = '800 13px system-ui, sans-serif'; c.textAlign = 'left';
-      c.fillText(nitroActive > 0 ? '🔥 HYPER NITRO' : '⚡ NITRO GAUGE', W - 194, H - 59);
-      c.fillStyle = 'rgba(255,255,255,0.12)';
-      c.beginPath(); c.roundRect(W - 194, H - 46, 156, 14, 7); c.fill();
-      const nFill = nitroActive > 0 ? (nitroActive / 3.8) : (nitroGauge / 100);
-      c.fillStyle = nitroActive > 0 ? '#38bdf8' : (nitroGauge >= 30 ? '#facc15' : '#64748b');
-      c.beginPath(); c.roundRect(W - 194, H - 46, Math.max(4, 156 * Math.min(1, nFill)), 14, 7); c.fill();
-
-      if (!running && !ended) {
-        c.fillStyle = 'rgba(6, 10, 24, 0.84)';
-        c.strokeStyle = '#38bdf8'; c.lineWidth = 2;
-        c.beginPath(); c.roundRect(120, H * 0.44, W - 240, 86, 18); c.fill(); c.stroke();
-        c.fillStyle = '#ffffff'; c.font = '900 24px system-ui, sans-serif'; c.textAlign = 'center';
-        c.fillText('🏎️ 터치하거나 방향키로 출발!', W / 2, H * 0.44 + 38);
-        c.fillStyle = '#7dd3fc'; c.font = '700 16px system-ui, sans-serif';
-        c.fillText('차 옆을 아슬아슬 스치면 NEAR MISS 니트로 충전!', W / 2, H * 0.44 + 66);
-      }
-
-      c.restore();
+      renderer.render(scene, camera);
     }
 
     function loop(now) {
       const dt = Math.min(0.04, (now - lastTime) / 1000);
       lastTime = now;
-      if (isPanelVisible(root)) {
-        step(dt);
-        draw();
-      }
+      if (isPanelVisible(root)) step(dt);
       rafId = requestAnimationFrame(loop);
     }
 
@@ -2352,13 +2251,22 @@
           </div>
         </div>
         <div style="display:flex; flex-direction:column; align-items:center;">
-          <canvas id="rcCanvas" width="720" height="820" style="width:100%; max-width:400px; height:auto; border-radius:16px; border:1.5px solid var(--border-strong); touch-action:none; box-shadow:0 16px 36px rgba(0,0,0,0.65);"></canvas>
-          <div style="display:grid; grid-template-columns:1fr 1.2fr 1fr; gap:8px; width:100%; max-width:400px; margin-top:10px;">
+          <div style="position:relative; width:100%; max-width:410px; border-radius:16px; overflow:hidden; border:1.5px solid var(--border-strong); box-shadow:0 18px 40px rgba(0,0,0,0.7); background:#0c0622;">
+            <canvas id="rcCanvas" width="720" height="820" style="display:block; width:100%; height:auto; touch-action:none;"></canvas>
+            <div style="position:absolute; top:10px; left:12px; right:12px; display:flex; justify-content:space-between; align-items:center; pointer-events:none;">
+              <div id="rcSpeedHud" style="background:rgba(6,10,24,0.8); border:1px solid rgba(56,189,248,0.45); color:#fef08a; font-size:14px; font-weight:900; padding:4px 11px; border-radius:999px;">0 KM/H</div>
+              <div style="width:128px; background:rgba(6,10,24,0.8); border:1px solid rgba(250,204,21,0.45); border-radius:999px; padding:3px;">
+                <div id="rcNitroBar" style="height:10px; width:55%; border-radius:999px; background:linear-gradient(90deg,#f59e0b,#fde047); transition:width 0.1s;"></div>
+              </div>
+            </div>
+            <div id="rcBanner" style="position:absolute; top:38%; left:50%; transform:translate(-50%,0); font-size:22px; font-weight:900; text-shadow:0 3px 14px rgba(0,0,0,0.95); pointer-events:none; opacity:0; transition:all 0.2s ease; white-space:nowrap;"></div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1.25fr 1fr; gap:8px; width:100%; max-width:410px; margin-top:10px;">
             <button class="btn" id="rcLeft" style="padding:16px 6px; font-size:16px; border:2px solid #56ccf2; color:#9be7ff; user-select:none; -webkit-user-select:none;">◀ 좌회전</button>
             <button class="btn btn-primary" id="rcNitroBtn" style="padding:16px 6px; font-size:14px; font-weight:900; user-select:none; -webkit-user-select:none;">⚡ NITRO 발사!</button>
             <button class="btn" id="rcRight" style="padding:16px 6px; font-size:16px; border:2px solid #56ccf2; color:#9be7ff; user-select:none; -webkit-user-select:none;">우회전 ▶</button>
           </div>
-          <div id="rcResult" style="width:100%; max-width:400px;"></div>
+          <div id="rcResult" style="width:100%; max-width:410px;"></div>
         </div>
       `;
 
@@ -2377,7 +2285,6 @@
       bindHold(root.querySelector('#rcRight'), v => { holdRight = v; });
       root.querySelector('#rcNitroBtn').addEventListener('pointerdown', e => { e.preventDefault(); activateNitro(); });
 
-      // Smooth analog steering by dragging anywhere on the canvas!
       const cv = root.querySelector('#rcCanvas');
       cv.addEventListener('pointerdown', e => {
         e.preventDefault();
@@ -2388,7 +2295,7 @@
       cv.addEventListener('pointermove', e => {
         if (touchDragX === null) return;
         const dx = e.clientX - touchDragX;
-        steerInput = Math.max(-1, Math.min(1, dx / 48));
+        steerInput = Math.max(-1, Math.min(1, dx / 44));
       });
       const endDrag = () => { touchDragX = null; steerInput = 0; };
       cv.addEventListener('pointerup', endDrag);
@@ -2408,7 +2315,19 @@
       else if (e.code === 'ArrowRight' || e.code === 'KeyD') holdRight = false;
     });
 
-    resetGame(levelKey);
+    renderShell();
+    ensureThree().then(T => {
+      THREE_REF = T;
+      const cv = root.querySelector('#rcCanvas');
+      if (!cv) return;
+      buildScene(cv);
+      resetGame(levelKey);
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(loop);
+    }).catch(() => {
+      const box = root.querySelector('#rcResult');
+      if (box) box.innerHTML = '<div style="padding:12px; color:#fda4af; text-align:center;">3D 엔진 로딩에 실패했어요. 인터넷 연결을 확인 후 새로고침해 주세요.</div>';
+    });
   }
 
   // =========================================================================
